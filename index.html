@@ -534,6 +534,49 @@ function face(x, y, s, wobble = 0) {
   ctx.drawImage(IMG.face, 250, 280, 520, 480, -s / 2, -s * 480 / 520 / 2, s, s * 480 / 520); ctx.restore();
 }
 
+// The title's hint: a bouncing gift box with sparkles and a starburst sticker, never saying what is inside.
+function sparkle(x, y, r, c) {
+  ctx.fillStyle = c; ctx.beginPath();
+  for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4, rr = i % 2 ? r * 0.28 : r; ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); }
+  ctx.closePath(); ctx.fill();
+}
+function drawGiftTeaser(x, y, t) {
+  ctx.save();
+  // rays
+  ctx.save(); ctx.translate(x, y); ctx.rotate(t * 0.5); ctx.globalAlpha = 0.35;
+  for (let i = 0; i < 10; i++) { ctx.rotate(Math.PI / 5); ctx.fillStyle = i % 2 ? '#f3d36b' : C.pink; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-16, -120); ctx.lineTo(16, -120); ctx.closePath(); ctx.fill(); }
+  ctx.restore();
+  // the box, hopping and wiggling
+  const hop = Math.max(0, Math.sin(t * 4)) * 16, wig = Math.sin(t * 8) * 0.06 * (hop > 4 ? 1 : 0);
+  ctx.save(); ctx.translate(x, y + 30 - hop); ctx.rotate(wig);
+  ctx.lineWidth = 3.5; ctx.strokeStyle = C.ink; ctx.lineJoin = 'round';
+  ctx.fillStyle = C.pink; roundRect(-48, -34, 96, 74, 8); ctx.fill(); ctx.stroke();           // box
+  ctx.fillStyle = '#f3d36b'; ctx.fillRect(-10, -34, 20, 74); ctx.strokeRect(-10, -34, 20, 74);  // ribbon down
+  ctx.save(); ctx.translate(0, -34 - Math.max(0, Math.sin(t * 4)) * 8);                          // lid pops up
+  ctx.fillStyle = C.pinkDark; roundRect(-56, -18, 112, 22, 6); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#f3d36b'; ctx.fillRect(-10, -18, 20, 22); ctx.strokeRect(-10, -18, 20, 22);
+  for (const sx of [-1, 1]) { ctx.beginPath(); ctx.ellipse(sx * 18, -26, 18, 10, sx * 0.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); } // bow
+  ctx.beginPath(); ctx.arc(0, -24, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.restore();
+  text('?', 0, 6, 34, '#fffaf0', 'center', 'bold', C.ink);
+  ctx.restore();
+  // sparkles twinkling around
+  for (let i = 0; i < 6; i++) {
+    const a = i * 1.05 + t * 0.7, rr = 78 + Math.sin(t * 2 + i) * 10, tw = (Math.sin(t * 5 + i * 1.7) + 1) / 2;
+    sparkle(x + Math.cos(a) * rr, y + Math.sin(a) * rr * 0.9, 6 + tw * 8, i % 2 ? '#f3d36b' : '#fffaf0');
+  }
+  // starburst sticker
+  const pulse = 1 + Math.sin(t * 6) * 0.06;
+  ctx.save(); ctx.translate(x, y + 125); ctx.rotate(-0.08); ctx.scale(pulse, pulse);
+  ctx.fillStyle = '#f3d36b'; ctx.strokeStyle = C.ink; ctx.lineWidth = 3; ctx.beginPath();
+  for (let i = 0; i < 24; i++) { const a = i * Math.PI / 12, rr = i % 2 ? 50 : 62; ctx.lineTo(Math.cos(a) * rr * 1.7, Math.sin(a) * rr * 0.75); }
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  text('Secret club gift', 0, -10, 19, C.ink, 'center', 'bold');
+  text('for top snackers!', 0, 12, 17, C.redDark, 'center', 'bold');
+  ctx.restore();
+  ctx.restore();
+}
+
 // ---- Scenes ---------------------------------------------------------------------------
 const scenes = {
   figures: {
@@ -568,6 +611,7 @@ const scenes = {
       const blink = 0.75 + Math.sin(state.t * 5) * 0.25;
       ctx.save(); ctx.globalAlpha = blink; text('Press Space to start', W / 2, 565, 34, C.pink, 'center', 'bold', C.ink); ctx.restore();
       if (best > 0) text(`Best: ${best}`, W / 2, 610, 20, C.ink, 'center', 'bold');
+      drawGiftTeaser(1150, 400, state.t);
     },
   },
   play: {
