@@ -183,17 +183,20 @@ function reset() {
 const speed = () => Math.min(tune.max_speed, tune.start_speed + tune.speed_per_apple * state.apples);
 
 function occupied(x, y) { return state.body.some(p => p[0] === x && p[1] === y); }
-function spawnApple() {
-  const spots = [];
-  for (let y = 0; y < ROWS - 1; y++) for (let x = 0; x < COLS - 1; x++) {
-    if (occupied(x, y) || occupied(x + 1, y) || occupied(x, y + 1) || occupied(x + 1, y + 1)) continue;
-    const [hx, hy] = state.body[0];
-    if (Math.abs(hx - x - 0.5) + Math.abs(hy - y - 0.5) < 3) continue; // never right under Sera's nose
+// n is the apple's size in cells (2 normally; the milestone apples are bigger).
+function spawnApple(n = 2) {
+  const spots = [], [hx, hy] = state.body[0];
+  for (let y = 0; y <= ROWS - n; y++) for (let x = 0; x <= COLS - n; x++) {
+    let free = true;
+    for (let j = 0; j < n && free; j++) for (let i = 0; i < n && free; i++) if (occupied(x + i, y + j)) free = false;
+    if (!free) continue;
+    if (Math.abs(hx - x - (n - 1) / 2) + Math.abs(hy - y - (n - 1) / 2) < n + 1) continue; // never right under Sera's nose
     spots.push([x, y]);
   }
-  if (!spots.length) return false;
+  if (!spots.length) return n > 2 ? spawnApple(2) : false; // no room for a big one: a normal apple instead
   const [x, y] = spots[Math.floor(rng() * spots.length)];
-  state.apple = { x, y, eaten: [false, false, false, false], born: state.t };
+  state.apple = { x, y, n, eaten: new Array(n * n).fill(false), born: state.t };
+  if (n > 2) pop(BX + (x + n / 2) * CELL, BY + y * CELL - 10, 'A big apple!', C.redDark, 28);
   return true;
 }
 
@@ -223,22 +226,24 @@ function moveSnake() {
   state.body.unshift([nx, ny]);
   if (state.grow > 0) state.grow--; else state.body.pop();
   // a bite: the head entered an uneaten quarter of the apple
-  const a = state.apple, qx = nx - a.x, qy = ny - a.y;
-  if (qx >= 0 && qx <= 1 && qy >= 0 && qy <= 1 && !a.eaten[qy * 2 + qx]) {
-    a.eaten[qy * 2 + qx] = true; state.bites++;
+  const a = state.apple, an = a.n || 2, qx = nx - a.x, qy = ny - a.y;
+  if (qx >= 0 && qx < an && qy >= 0 && qy < an && !a.eaten[qy * an + qx]) {
+    a.eaten[qy * an + qx] = true; state.bites++;
     const n = a.eaten.filter(Boolean).length;
     state.grow += tune.growth_per_bite; state.score += tune.bite_score; state.chomp = tune.chomp_time;
     burst(cx(nx), cy(ny), 14, [C.red, C.redDark, C.flesh, C.fleshEdge], 200);
     pop(cx(nx), cy(ny) - 24, `+${tune.bite_score}`, C.ink);
     sfx.bite(n); events.push({ type: 'bite', n });
-    if (n === 4) {
-      state.apples++; state.score += tune.apple_bonus;
-      const ax = BX + (a.x + 1) * CELL, ay = BY + (a.y + 1) * CELL;
-      burst(ax, ay, 30, [C.red, C.flesh, C.pink, C.green, '#f3c64d'], 320);
+    if (n === an * an) {
+      const bonus = an > 2 ? tune.big_apple_bonus : tune.apple_bonus;
+      state.apples++; state.score += bonus;
+      const ax = BX + (a.x + an / 2) * CELL, ay = BY + (a.y + an / 2) * CELL;
+      burst(ax, ay, an > 2 ? 60 : 30, [C.red, C.flesh, C.pink, C.green, '#f3c64d'], an > 2 ? 420 : 320);
       state.rings.push({ x: ax, y: ay, life: 0.6 });
-      pop(ax, ay - 46, `Yum! +${tune.apple_bonus}`, C.pinkDark, 34);
+      pop(ax, ay - 46, `Yum! +${bonus}`, C.pinkDark, an > 2 ? 42 : 34);
       sfx.finish(); events.push({ type: 'apple', apples: state.apples });
-      if (!spawnApple()) { finishRun(true); return; }
+      const next = state.apples + 1, big = next === tune.award_silver_at || next === tune.award_gold_at;
+      if (!spawnApple(big ? tune.big_apple_size : 2)) { finishRun(true); return; }
       // a story scene at set apple counts only: the chase first, then the comic panels
       const sc = state.apples === tune.scene_chase_at ? 'chase' : state.apples === tune.scene_xray_at ? 'xray'
         : state.apples === tune.scene_heart_at ? 'heart' : null;
@@ -347,52 +352,63 @@ function drawGarden() {
 
 // The apple, with the eaten quarters bitten out (cached per bite mask).
 const appleCache = new Map();
-const AP = 2.9; // the apple picture is drawn this many cells wide (the fruit itself fills the 2x2 block)
+const AP = 2.9; // per 2 cells: the apple picture is drawn this many cells wide when the fruit fills a 2x2 block
 function appleCanvas(eaten) {
   const key = eaten.map(Number).join('');
   if (appleCache.has(key)) return appleCache.get(key);
-  const R = 3, size = Math.round(AP * CELL * R), oc = document.createElement('canvas');
+  const n = Math.round(Math.sqrt(eaten.length)), R = 3, cs = CELL * R;
+  const size = Math.round(AP * (n / 2) * cs), oc = document.createElement('canvas');
   oc.width = oc.height = size; const g = oc.getContext('2d');
   if (ready(IMG.apple)) g.drawImage(IMG.apple, 0, 0, size, size);
   else { g.fillStyle = C.red; g.beginPath(); g.arc(size / 2, size / 2, size * 0.33, 0, 7); g.fill(); }
   const c0 = size / 2, c1 = size / 2 + size * 0.02; // the fruit's centre sits a little low in the picture
+  const ox = c0 - n / 2 * cs, oy = c1 - n / 2 * cs, far = size * 2;
+  const at = (i, j) => i >= 0 && j >= 0 && i < n && j < n && eaten[j * n + i];
   const bitePath = (grow) => {
-    const p = new Path2D(), ins = size * 0.03 - grow, r = size * 0.05 + grow, far = size;
-    for (let q = 0; q < 4; q++) {
-      if (!eaten[q]) continue;
-      const dx = q % 2 ? 1 : -1, dy = q < 2 ? -1 : 1;
-      const hN = eaten[q ^ 1], vN = eaten[q ^ 2];      // neighbour across the vertical / horizontal centre line
-      const ex = c0 + dx * (hN ? -size * 0.02 : ins);   // inner vertical edge
-      const ey = c1 + dy * (vN ? -size * 0.02 : ins);   // inner horizontal edge
-      const x0 = Math.min(ex, c0 + dx * far), x1 = Math.max(ex, c0 + dx * far);
-      const y0 = Math.min(ey, c1 + dy * far), y1 = Math.max(ey, c1 + dy * far);
+    const p = new Path2D(), ins = cs * 0.087 - grow, r = cs * 0.145 + grow, ov = cs * 0.06;
+    const teethV = (x, ya, yb) => { for (let k = 0; k <= 4; k++) { const yy = ya + (yb - ya) * k / 4; p.moveTo(x + r, yy); p.arc(x, yy, r, 0, Math.PI * 2); } };
+    const teethH = (y, xa, xb) => { for (let k = 0; k <= 4; k++) { const xx = xa + (xb - xa) * k / 4; p.moveTo(xx + r, y); p.arc(xx, y, r, 0, Math.PI * 2); } };
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      if (!eaten[j * n + i]) continue;
+      const L = ox + i * cs, Rr = L + cs, T = oy + j * cs, B = T + cs;
+      // each side: out to the picture's edge, past an eaten neighbour, or short of a whole one with tooth marks
+      const x0 = i === 0 ? -far : at(i - 1, j) ? L - ov : L + ins;
+      const x1 = i === n - 1 ? far : at(i + 1, j) ? Rr + ov : Rr - ins;
+      const y0 = j === 0 ? -far : at(i, j - 1) ? T - ov : T + ins;
+      const y1 = j === n - 1 ? far : at(i, j + 1) ? B + ov : B - ins;
       p.rect(x0, y0, x1 - x0, y1 - y0);
-      // tooth marks along each inner edge whose neighbour is still there
-      const n = 4;
-      if (!hN) for (let i = 0; i <= n; i++) { const yy = ey + dy * (i / n) * size * 0.4; p.moveTo(ex + r, yy); p.arc(ex, yy, r, 0, Math.PI * 2); }
-      if (!vN) for (let i = 0; i <= n; i++) { const xx = ex + dx * (i / n) * size * 0.4; p.moveTo(xx + r, ey); p.arc(xx, ey, r, 0, Math.PI * 2); }
+      const ya = j === 0 ? T - cs * 0.3 : T, yb = j === n - 1 ? B + cs * 0.3 : B;
+      const xa = i === 0 ? L - cs * 0.3 : L, xb = i === n - 1 ? Rr + cs * 0.3 : Rr;
+      if (i > 0 && !at(i - 1, j)) teethV(x0, ya, yb);
+      if (i < n - 1 && !at(i + 1, j)) teethV(x1, ya, yb);
+      if (j > 0 && !at(i, j - 1)) teethH(y0, xa, xb);
+      if (j < n - 1 && !at(i, j + 1)) teethH(y1, xa, xb);
     }
     return p;
   };
   if (eaten.some(Boolean)) {
     g.save(); g.globalCompositeOperation = 'source-atop';
-    g.fillStyle = C.fleshEdge; g.fill(bitePath(size * 0.035));
-    g.fillStyle = C.flesh; g.fill(bitePath(size * 0.022));
+    g.fillStyle = C.fleshEdge; g.fill(bitePath(cs * 0.1));
+    g.fillStyle = C.flesh; g.fill(bitePath(cs * 0.064));
     g.restore();
     g.save(); g.globalCompositeOperation = 'destination-out'; g.fill(bitePath(0)); g.restore();
   }
   appleCache.set(key, oc); return oc;
 }
 function drawAppleAt(x, y, eaten, scale = 1, bob = 0) {
-  const s = AP * CELL * scale;
+  const k = Math.sqrt(eaten.length) / 2, s = AP * CELL * scale * k;
   ctx.fillStyle = 'rgba(90,53,39,0.16)';
-  ctx.beginPath(); ctx.ellipse(x, y + CELL * 0.95 * scale, CELL * 0.85 * scale, CELL * 0.22 * scale, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.drawImage(appleCanvas(eaten), x - s / 2, y - s / 2 - CELL * 0.12 * scale + bob, s, s);
+  ctx.beginPath(); ctx.ellipse(x, y + CELL * 0.95 * scale * k, CELL * 0.85 * scale * k, CELL * 0.22 * scale * k, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.drawImage(appleCanvas(eaten), x - s / 2, y - s / 2 - CELL * 0.12 * scale * k + bob, s, s);
 }
 function drawApple() {
-  const a = state.apple, x = BX + (a.x + 1) * CELL, y = BY + (a.y + 1) * CELL;
+  const a = state.apple, n = a.n || 2, x = BX + (a.x + n / 2) * CELL, y = BY + (a.y + n / 2) * CELL;
   const age = state.t - a.born, pop = Math.min(1, age / 0.25);
-  const sc = pop < 1 ? 0.4 + 0.6 * Math.sin(pop * Math.PI / 2) * 1.08 : 1 + Math.sin(state.t * 3) * 0.015;
+  const sc = pop < 1 ? 0.4 + 0.6 * Math.sin(pop * Math.PI / 2) * 1.08 : 1 + Math.sin(state.t * (n > 2 ? 5 : 3)) * (n > 2 ? 0.03 : 0.015);
+  if (n > 2) { // a soft glow marks the big one
+    ctx.save(); ctx.globalAlpha = 0.35 + Math.sin(state.t * 4) * 0.15; ctx.fillStyle = '#f3d36b';
+    ctx.beginPath(); ctx.arc(x, y, CELL * n * 0.62, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+  }
   drawAppleAt(x, y, a.eaten, sc);
 }
 
@@ -532,8 +548,8 @@ const scenes = {
       face(900, 250, 220);
       text('Sera (title and game over)', 900, 380, 22, C.ink);
       const stages = [[[false, false, false, false], 'Apple'], [[false, false, true, false], '1 bite'],
-        [[false, false, true, true], '2 bites'], [[true, false, true, true], '3 bites'], [[true, true, true, true], 'eaten']];
-      stages.forEach(([e, name], i) => { const x = 200 + i * 220; drawAppleAt(x, 530, e, 1.2); text(name, x, 640, 24, C.ink); });
+        [[false, false, true, true], '2 bites'], [[true, false, true, true], '3 bites'], [[true, true, false, true, false, false, true, false, false], 'big apple, 4 bites']];
+      stages.forEach(([e, name], i) => { const x = 200 + i * 220; drawAppleAt(x, 530, e, e.length > 4 ? 0.85 : 1.2); text(name, x, 660, 24, C.ink); });
     },
   },
   title: {
