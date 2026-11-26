@@ -33,6 +33,9 @@ window.CONFIG = {
   scene_xray_at: { value: 10, min: 1, max: 50, step: 1 },      // apples eaten when the X-ray scene plays
   award_silver_at: { value: 10, min: 1, max: 50, step: 1 },    // apples for the Silver Tier Gamer token (Apple Snacker)
   award_gold_at: { value: 20, min: 1, max: 50, step: 1 },      // apples for the Gold Tier Gamer token (Doctor Chaser)
+  extra_life_at: { value: 10, min: 1, max: 50, step: 1 },      // apples eaten to earn the one extra life of a run
+  revive_time: { value: 1.8, min: 0.5, max: 5, step: 0.1 },    // seconds of the Carus-to-the-rescue card
+  revive_safe: { value: 1.2, min: 0.3, max: 3, step: 0.1 },    // seconds Sera waits after reviving, to see where she is
   award_time: { value: 4, min: 1, max: 10, step: 0.5 },        // seconds the token card shows mid-run
   scene_heart_at: { value: 20, min: 1, max: 50, step: 1 },     // apples eaten when the heart-check scene plays
 };

@@ -177,7 +177,7 @@ function reset() {
     moveT: 0, ready: tune.ready_time, headAngle: 0, chomp: 0,
     apple: { x: 13, y: 6, eaten: [false, false, false, false], born: 0 }, // first apple straight ahead
     parts: [], pops: [], rings: [], dead: 0, cause: '', shake: 0, newBest: false, overT: 0,
-    scene: null, sceneQueue: [], tier: null, claim: null, chase: 0, chaseT: 0, // the cut-in after a finished apple: Sera chases Carus off the screen
+    scene: null, sceneQueue: [], tier: null, claim: null, lives: 0, livesEarned: false, chase: 0, chaseT: 0, // the cut-in after a finished apple: Sera chases Carus off the screen
   };
 }
 const speed = () => Math.min(tune.max_speed, tune.start_speed + tune.speed_per_apple * state.apples);
@@ -244,6 +244,10 @@ function moveSnake() {
         : state.apples === tune.scene_heart_at ? 'heart' : null;
       const list = sc ? [sc] : [];
       if (state.apples === tune.award_silver_at) { list.push('silver'); state.tier = 'silver'; }
+      if (state.apples === tune.extra_life_at && !state.livesEarned) { // one extra life a run
+        state.lives++; state.livesEarned = true;
+        pop(BX + COLS * CELL / 2, BY + 40, 'Extra life!', C.redDark, 34); events.push({ type: 'life' });
+      }
       if (state.apples === tune.award_gold_at) { list.push('gold'); state.tier = 'gold'; }
       state.sceneQueue = list.slice(1);
       if (list.length) startScene(list[0]);
@@ -257,9 +261,23 @@ const TIERS = {
 };
 function startScene(sc) {
   state.scene = sc; state.chaseT = 0;
-  state.chase = sc === 'chase' ? tune.chase_time : TIERS[sc] ? tune.award_time : tune.panel_time;
-  if (sc === 'chase') sfx.chase(); else if (TIERS[sc]) sfx.award(); else sfx.finish();
+  state.chase = sc === 'chase' ? tune.chase_time : sc === 'revive' ? tune.revive_time : TIERS[sc] ? tune.award_time : tune.panel_time;
+  if (sc === 'chase') sfx.chase(); else if (sc === 'revive') sfx.water(); else if (TIERS[sc]) sfx.award(); else sfx.finish();
   events.push({ type: 'scene', scene: sc });
+}
+// The extra life: Sera stays where she is, turns toward the most open way, and gets a safe moment.
+function revive() {
+  const [hx, hy] = state.body[0], blocked = (x, y) => x < 0 || y < 0 || x >= COLS || y >= ROWS || state.body.slice(0, -1).some(p => p[0] === x && p[1] === y);
+  let bestDir = null, bestRun = 0;
+  for (const d in DIRS) {
+    let n = 0, [x, y] = [hx, hy];
+    while (true) { x += DIRS[d][0]; y += DIRS[d][1]; if (blocked(x, y)) break; n++; }
+    if (n > bestRun) { bestRun = n; bestDir = d; }
+  }
+  if (!bestDir) { finishRun(false); return; } // boxed in on every side: no way out
+  state.dir = bestDir; state.headAngle = angleOf(bestDir); state.queue = []; state.dead = 0; state.moveT = 0;
+  state.prev = state.body.map(p => p.slice()); state.ready = tune.revive_safe;
+  pop(cx(hx), cy(hy) - 30, 'Back on track!', C.green, 28); events.push({ type: 'revive', dir: bestDir });
 }
 function crash(cause) {
   state.dead = 0.0001; state.cause = cause; state.shake = 0.35; sfx.crash();
@@ -445,6 +463,16 @@ function drawFx() {
   }
 }
 
+// A drawn heart with a little white medical cross: one per extra life.
+function heart(x, y, r) {
+  ctx.save(); ctx.translate(x, y);
+  ctx.beginPath(); ctx.moveTo(0, r * 0.95);
+  ctx.bezierCurveTo(-r * 1.6, -r * 0.1, -r * 0.9, -r * 1.35, 0, -r * 0.45);
+  ctx.bezierCurveTo(r * 0.9, -r * 1.35, r * 1.6, -r * 0.1, 0, r * 0.95); ctx.closePath();
+  ctx.fillStyle = C.red; ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = C.ink; ctx.stroke();
+  ctx.fillStyle = '#fffaf0'; ctx.fillRect(-r * 0.12, -r * 0.5, r * 0.24, r * 0.8); ctx.fillRect(-r * 0.4, -r * 0.22, r * 0.8, r * 0.24);
+  ctx.restore();
+}
 function drawHUD() {
   // left: score with a small apple
   drawAppleAt(BX + 26, 52, [false, false, false, false], 0.62);
@@ -457,6 +485,7 @@ function drawHUD() {
   text(`${Math.max(best, state.score)}`, rx, 54, 38, C.ink, 'right');
   text('BEST', rx - 2, 24, 15, C.pinkDark, 'right');
   text(`Apples ${state.apples}`, rx - 120, 54, 22, C.ink, 'right', 'bold');
+  for (let i = 0; i < state.lives; i++) heart(rx - 290 - i * 40, 54, 15);
 }
 
 function drawPlayfield() {
@@ -470,6 +499,7 @@ function drawPlayfield() {
   drawHUD();
   if (state.chase > 0) {
     if (state.scene === 'chase') drawChase();
+    else if (state.scene === 'revive') drawRevive();
     else if (TIERS[state.scene]) drawAward(state.scene, true);
     else drawPanel();
   }
@@ -532,13 +562,16 @@ const scenes = {
       if (state.chase > 0) { // the finished-apple chase: play waits, Space skips it
         state.chaseT += dt; state.chase -= dt;
         if (state.chaseT > tune.chase_skip_lock && (pressed('Space') || pressed('Enter'))) state.chase = 0;
-        if (state.chase <= 0 && state.sceneQueue.length) startScene(state.sceneQueue.shift());
+        if (state.chase <= 0 && state.scene === 'revive') { state.chase = 0; revive(); }
+        else if (state.chase <= 0 && state.sceneQueue.length) startScene(state.sceneQueue.shift());
         else if (state.chase <= 0) { state.chase = 0; state.ready = tune.ready_time; state.queue = state.queue.slice(-1); }
         return;
       }
       if (state.dead > 0) {
         state.dead += dt;
-        if (state.dead >= tune.crash_delay) finishRun(false);
+        if (state.dead >= tune.crash_delay) {
+          if (state.lives > 0) { state.lives--; startScene('revive'); } else finishRun(false);
+        }
         return;
       }
       // the head swings smoothly toward where Sera is going
@@ -650,7 +683,8 @@ function drawAward(tier, live) {
   text(T.title, W / 2, 470, 26, T.color, 'center', 'bold', C.ink);
   text(T.name, W / 2, 520, 52, '#fffaf0', 'center', 'bold', C.ink);
   if (live) {
-    text('Keep it up! Claim it at the end of your run.', W / 2, 580, 21, '#7a5546', 'center', 'normal');
+    const life = state.apples === tune.extra_life_at;
+    text(life ? 'Bonus: an extra life! Claim the token at the end of your run.' : 'Keep it up! Claim it at the end of your run.', W / 2, 580, 21, life ? C.redDark : '#7a5546', 'center', life ? 'bold' : 'normal');
     if (t > tune.chase_skip_lock) text('Space to carry on', W / 2, 615, 18, '#7a5546', 'center', 'normal');
   } else {
     text('Show this screen to a club member to claim your token.', W / 2, 580, 22, C.ink, 'center', 'bold');
@@ -669,6 +703,22 @@ function shineCanvas(im, t) {
   gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(0.5, 'rgba(255,255,255,0.6)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
   g.save(); g.setTransform(1, 0, -0.35, 1, S * 0.18, 0); g.fillStyle = gr; g.fillRect(-S, 0, S * 3, S); g.restore();
   return shineC;
+}
+
+// The extra life used: Carus rushes in with water, and Sera carries on.
+function drawRevive() {
+  const t = state.chaseT, a = Math.min(1, t / 0.2, state.chase / 0.2);
+  ctx.save(); ctx.globalAlpha = a;
+  ctx.fillStyle = 'rgba(243,233,210,0.7)'; ctx.fillRect(0, 0, W, H);
+  card(620, 420);
+  if (ready(IMG.water)) {
+    const h = 260, w = h * 1740 / 1820, slide = Math.max(0, 1 - t / 0.35) * 200;
+    ctx.drawImage(IMG.water, 60, 60, 1740, 1820, W / 2 - w / 2 + slide, H / 2 - 175 + Math.sin(state.t * 3) * 3, w, h);
+  }
+  text('Carus to the rescue!', W / 2, H / 2 + 112, 36, C.pink, 'center', 'bold', C.ink);
+  ctx.save(); ctx.translate(-70, 0); heart(W / 2 - 100, H / 2 + 162, 13); ctx.restore();
+  text('Extra life used', W / 2 + 10, H / 2 + 162, 22, C.ink, 'center', 'bold');
+  ctx.restore();
 }
 
 // Game over after a crash: Carus brings dizzy Sera a glass of water.
