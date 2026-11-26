@@ -77,7 +77,8 @@ function roundRect(x, y, w, h, r) {
 const IMG = {};
 let imagesLeft = 0;
 for (const [k, src] of [['top', 'assets/sera-top.png'], ['face', 'assets/sera-face.png'], ['apple', 'assets/apple.png'],
-  ['water', 'assets/carus-water.webp'], ['chase', 'assets/sera-chase.webp']]) {
+  ['water', 'assets/carus-water.webp'], ['chase', 'assets/sera-chase.webp'],
+  ['xray', 'assets/scene-xray.jpg'], ['heart', 'assets/scene-heart.jpg']]) {
   const im = new Image(); imagesLeft++;
   im.onload = () => { imagesLeft--; appleCache.clear(); };
   im.onerror = () => { imagesLeft--; };
@@ -174,7 +175,7 @@ function reset() {
     moveT: 0, ready: tune.ready_time, headAngle: 0, chomp: 0,
     apple: { x: 13, y: 6, eaten: [false, false, false, false], born: 0 }, // first apple straight ahead
     parts: [], pops: [], rings: [], dead: 0, cause: '', shake: 0, newBest: false, overT: 0,
-    chase: 0, chaseT: 0, // the cut-in after a finished apple: Sera chases Carus off the screen
+    scene: null, chase: 0, chaseT: 0, // the cut-in after a finished apple: Sera chases Carus off the screen
   };
 }
 const speed = () => Math.min(tune.max_speed, tune.start_speed + tune.speed_per_apple * state.apples);
@@ -236,7 +237,13 @@ function moveSnake() {
       pop(ax, ay - 46, `Yum! +${tune.apple_bonus}`, C.pinkDark, 34);
       sfx.finish(); events.push({ type: 'apple', apples: state.apples });
       if (!spawnApple()) { finishRun(true); return; }
-      state.chase = tune.chase_time; state.chaseT = 0; sfx.chase(); events.push({ type: 'chase' });
+      // a story scene at set apple counts only: the chase first, then the comic panels
+      const sc = state.apples === tune.scene_chase_at ? 'chase' : state.apples === tune.scene_xray_at ? 'xray'
+        : state.apples === tune.scene_heart_at ? 'heart' : null;
+      if (sc) {
+        state.scene = sc; state.chase = sc === 'chase' ? tune.chase_time : tune.panel_time; state.chaseT = 0;
+        sc === 'chase' ? sfx.chase() : sfx.finish(); events.push({ type: 'scene', scene: sc });
+      }
     }
   }
 }
@@ -446,7 +453,7 @@ function drawPlayfield() {
   drawFx();
   ctx.restore();
   drawHUD();
-  if (state.chase > 0) drawChase();
+  if (state.chase > 0) (state.scene === 'chase' ? drawChase : drawPanel)();
   if (state.ready > 0 && scene === 'play') text('Go!', W / 2, BY + ROWS * CELL / 2, 72, C.pink, 'center', 'bold', C.ink);
 }
 
@@ -571,6 +578,26 @@ function drawChase() {
     ctx.drawImage(IMG.chase, x, y - h / 2, w, h);
   }
   if (state.chaseT > tune.chase_skip_lock) text('Space to skip', W / 2, BY + ROWS * CELL - 24, 18, '#7a5546', 'center', 'normal');
+  ctx.restore();
+}
+
+// A comic panel scene (the X-ray, the heart check): the picture carries its own words.
+function drawPanel() {
+  const im = IMG[state.scene], t = state.chaseT, left = state.chase;
+  const a = Math.min(1, t / 0.25, left / 0.25);
+  ctx.save();
+  ctx.fillStyle = `rgba(243,233,210,${0.75 * a})`; ctx.fillRect(0, 0, W, H);
+  if (ready(im)) {
+    const h = 560, w = h * im.naturalWidth / im.naturalHeight, s = 0.9 + 0.1 * Math.min(1, t / 0.25);
+    ctx.globalAlpha = a; ctx.translate(W / 2, H / 2 - 4); ctx.scale(s, s); ctx.rotate(-0.012);
+    ctx.fillStyle = 'rgba(90,53,39,0.22)'; roundRect(-w / 2 - 4, -h / 2 + 4, w + 20, h + 20, 18); ctx.fill();
+    ctx.fillStyle = '#fffaf0'; roundRect(-w / 2 - 10, -h / 2 - 10, w + 20, h + 20, 18); ctx.fill();
+    ctx.lineWidth = 4; ctx.strokeStyle = C.ink; ctx.stroke();
+    ctx.drawImage(im, -w / 2, -h / 2, w, h);
+  }
+  ctx.restore();
+  ctx.save(); ctx.globalAlpha = a;
+  if (t > tune.chase_skip_lock) text('Space to carry on', W / 2, H - 22, 18, '#7a5546', 'center', 'normal');
   ctx.restore();
 }
 

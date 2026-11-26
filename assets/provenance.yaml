@@ -40,3 +40,13 @@
   tool: "pasted in chat (references/pasted-3.webp): Sera chases Carus"
   date: 2026-11-26
   ships: true
+- path: assets/scene-xray.jpg
+  origin: you
+  tool: "pasted in chat (references/pasted-4.jpg)"
+  date: 2026-11-26
+  ships: true
+- path: assets/scene-heart.jpg
+  origin: you
+  tool: "pasted in chat (references/pasted-5.jpg)"
+  date: 2026-11-26
+  ships: true

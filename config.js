@@ -27,5 +27,9 @@ window.CONFIG = {
 
   // Carus
   chase_time: { value: 2.8, min: 1, max: 6, step: 0.1 },       // seconds Sera chases Carus after a finished apple
-  chase_skip_lock: { value: 0.6, min: 0, max: 2, step: 0.1 },  // seconds before Space can skip the chase
+  chase_skip_lock: { value: 0.6, min: 0, max: 2, step: 0.1 },  // seconds before Space can skip a scene
+  panel_time: { value: 5, min: 2, max: 12, step: 0.5 },        // seconds a comic panel scene stays up
+  scene_chase_at: { value: 1, min: 1, max: 50, step: 1 },      // apples eaten when the chase and its joke play
+  scene_xray_at: { value: 10, min: 1, max: 50, step: 1 },      // apples eaten when the X-ray scene plays
+  scene_heart_at: { value: 20, min: 1, max: 50, step: 1 },     // apples eaten when the heart-check scene plays
 };
