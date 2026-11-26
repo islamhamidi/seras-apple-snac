@@ -193,6 +193,12 @@ function spawnApple(n = 2) {
     if (Math.abs(hx - x - (n - 1) / 2) + Math.abs(hy - y - (n - 1) / 2) < n + 1) continue; // never right under Sera's nose
     spots.push([x, y]);
   }
+  // early on (0 to no_corner_until apples eaten) never in a corner: near two walls at once
+  if (state.apples <= tune.no_corner_until) {
+    const m = tune.corner_margin;
+    const away = spots.filter(([x, y]) => !((x < m || x + n > COLS - m) && (y < m || y + n > ROWS - m)));
+    if (away.length) spots.splice(0, spots.length, ...away);
+  }
   if (!spots.length) return n > 2 ? spawnApple(2) : false; // no room for a big one: a normal apple instead
   const [x, y] = spots[Math.floor(rng() * spots.length)];
   state.apple = { x, y, n, eaten: new Array(n * n).fill(false), born: state.t };

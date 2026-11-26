@@ -17,6 +17,8 @@ window.CONFIG = {
   // The apple
   growth_per_bite: { value: 1, min: 0, max: 4, step: 1 },      // segments gained per bitten quarter
   bite_score: { value: 10, min: 1, max: 100, step: 1 },        // points per bite
+  no_corner_until: { value: 5, min: 0, max: 50, step: 1 },     // apples eaten up to which a new apple never lands in a corner
+  corner_margin: { value: 4, min: 1, max: 7, step: 1 },        // cells from two walls that count as a corner
   big_apple_size: { value: 3, min: 2, max: 4, step: 1 },      // cells across for the big apples (the 10th and 20th): 3 = 9 bites
   big_apple_bonus: { value: 150, min: 0, max: 1000, step: 10 }, // extra points for finishing a big apple
   apple_bonus: { value: 50, min: 0, max: 500, step: 5 },       // extra points for finishing an apple
