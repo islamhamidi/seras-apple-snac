@@ -583,6 +583,71 @@ function drawGiftTeaser(x, y, t) {
   ctx.restore();
 }
 
+// ---- Player name and the claim QR -------------------------------------------------------
+// The name is asked once per visit (kept for next time); the claim card's QR holds it with the apple count.
+let playerName = null;
+function askName() {
+  if (playerName) return;
+  if (window.GAME_CLOCK) { playerName = 'Tester'; return; } // a headless check: no dialog to answer
+  let last = ''; try { last = localStorage.getItem('seras-apple-snack-name') || ''; } catch (e) { /* ignore */ }
+  let n = null; try { n = window.prompt('Your name (for your club token):', last); } catch (e) { /* no dialogs */ }
+  playerName = (n || last || 'Player').trim().slice(0, 24) || 'Player';
+  try { localStorage.setItem('seras-apple-snack-name', playerName); } catch (e) { /* ignore */ }
+  down.clear(); hit.clear();
+}
+// A small QR encoder: byte mode, error correction L, versions 1 to 5 (up to 106 bytes), mask 0.
+function qrMatrix(textIn) {
+  const bytes = Array.from(new TextEncoder().encode(textIn)).slice(0, 106);
+  const DATA = [19, 34, 55, 80, 108], ECC = [7, 10, 15, 20, 26];
+  let v = 1; while (4 + 8 + bytes.length * 8 > DATA[v - 1] * 8) v++;
+  const nd = DATA[v - 1], ne = ECC[v - 1], size = 17 + 4 * v;
+  const bits = []; const put = (val, len) => { for (let i = len - 1; i >= 0; i--) bits.push((val >>> i) & 1); };
+  put(4, 4); put(bytes.length, 8); bytes.forEach(b => put(b, 8));
+  put(0, Math.min(4, nd * 8 - bits.length)); while (bits.length % 8) bits.push(0);
+  const data = []; for (let i = 0; i < bits.length; i += 8) data.push(parseInt(bits.slice(i, i + 8).join(''), 2));
+  for (let pad = 0xEC; data.length < nd; pad ^= 0xEC ^ 0x11) data.push(pad);
+  const mul = (x, y) => { let z = 0; for (let i = 7; i >= 0; i--) { z = (z << 1) ^ ((z >>> 7) * 0x11D); z ^= ((y >>> i) & 1) * x; } return z; };
+  const div = new Array(ne - 1).fill(0); div.push(1); let root = 1;
+  for (let i = 0; i < ne; i++) { for (let j = 0; j < div.length; j++) { div[j] = mul(div[j], root); if (j + 1 < div.length) div[j] ^= div[j + 1]; } root = mul(root, 2); }
+  const rem = div.map(() => 0);
+  for (const b of data) { const f = b ^ rem.shift(); rem.push(0); div.forEach((c, i) => { rem[i] ^= mul(c, f); }); }
+  const all = data.concat(rem);
+  const m = [], fn = []; for (let y = 0; y < size; y++) { m.push(new Array(size).fill(false)); fn.push(new Array(size).fill(false)); }
+  const set = (x, y, d) => { m[y][x] = d; fn[y][x] = true; };
+  for (let i = 0; i < size; i++) { set(6, i, i % 2 === 0); set(i, 6, i % 2 === 0); }
+  for (const [fx, fy] of [[3, 3], [size - 4, 3], [3, size - 4]]) for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+    const x = fx + dx, y = fy + dy, d = Math.max(Math.abs(dx), Math.abs(dy));
+    if (x >= 0 && y >= 0 && x < size && y < size) set(x, y, d !== 2 && d !== 4);
+  }
+  if (v > 1) for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) set(size - 7 + dx, size - 7 + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
+  let r = 1 << 3; for (let i = 0; i < 10; i++) r = (r << 1) ^ ((r >>> 9) * 0x537); // level L (01), mask 0
+  const fb = ((1 << 3) << 10 | r) ^ 0x5412, bit = i => ((fb >>> i) & 1) === 1;
+  for (let i = 0; i <= 5; i++) set(8, i, bit(i));
+  set(8, 7, bit(6)); set(8, 8, bit(7)); set(7, 8, bit(8));
+  for (let i = 9; i < 15; i++) set(14 - i, 8, bit(i));
+  for (let i = 0; i < 8; i++) set(size - 1 - i, 8, bit(i));
+  for (let i = 8; i < 15; i++) set(8, size - 15 + i, bit(i));
+  set(8, size - 8, true);
+  let k = 0;
+  for (let right = size - 1; right >= 1; right -= 2) {
+    if (right === 6) right = 5;
+    for (let vert = 0; vert < size; vert++) for (let j = 0; j < 2; j++) {
+      const x = right - j, y = ((right + 1) & 2) === 0 ? size - 1 - vert : vert;
+      if (fn[y][x]) continue;
+      const d = k < all.length * 8 ? ((all[k >>> 3] >>> (7 - (k & 7))) & 1) === 1 : false; k++;
+      m[y][x] = d !== ((x + y) % 2 === 0);
+    }
+  }
+  return m;
+}
+const qrCache = {};
+function drawQR(textIn, x, y, s) {
+  const m = qrCache[textIn] || (qrCache[textIn] = qrMatrix(textIn)), n = m.length, q = s / (n + 8);
+  ctx.fillStyle = '#ffffff'; roundRect(x, y, s, s, 10); ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = C.ink; ctx.stroke();
+  ctx.fillStyle = '#000000';
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (m[r][c]) ctx.fillRect(x + (c + 4) * q, y + (r + 4) * q, q + 0.3, q + 0.3);
+}
+
 // ---- Scenes ---------------------------------------------------------------------------
 const scenes = {
   figures: {
@@ -604,7 +669,7 @@ const scenes = {
   title: {
     update(dt) {
       state.t += dt;
-      if (pressed('Enter') || pressed('Space')) { reset(); scene = 'play'; sfx.start(); }
+      if (pressed('Enter') || pressed('Space')) { askName(); reset(); scene = 'play'; sfx.start(); }
     },
     draw() {
       drawGarden();
@@ -754,6 +819,8 @@ function drawAward(tier, live) {
     if (t > tune.chase_skip_lock) text('Space to carry on', W / 2, 615, 18, '#7a5546', 'center', 'normal');
   } else {
     text('Show this screen to a club member to claim your token.', W / 2, 580, 22, C.ink, 'center', 'bold');
+    drawQR(`${playerName} | ${state.apples} apples | pizza`, 870, 150, 150);
+    text(playerName, 945, 318, 18, C.ink, 'center', 'bold');
     if (state.overT > tune.over_lock) text('Space to continue', W / 2, 618, 20, C.pinkDark, 'center', 'bold');
   }
   ctx.restore();
