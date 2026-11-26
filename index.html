@@ -78,7 +78,8 @@ const IMG = {};
 let imagesLeft = 0;
 for (const [k, src] of [['top', 'assets/sera-top.png'], ['face', 'assets/sera-face.png'], ['apple', 'assets/apple.png'],
   ['water', 'assets/carus-water.webp'], ['chase', 'assets/sera-chase.webp'],
-  ['xray', 'assets/scene-xray.jpg'], ['heart', 'assets/scene-heart.jpg']]) {
+  ['xray', 'assets/scene-xray.jpg'], ['heart', 'assets/scene-heart.jpg'],
+  ['silver', 'assets/token-silver.png'], ['gold', 'assets/token-gold.png']]) {
   const im = new Image(); imagesLeft++;
   im.onload = () => { imagesLeft--; appleCache.clear(); };
   im.onerror = () => { imagesLeft--; };
@@ -153,6 +154,7 @@ const sfx = {
   chase() { // a scampering run: quick hops up and down
     [523, 659, 587, 740, 659, 784, 698, 880].forEach((f, i) => tone(f, 0.09, 'square', 0.08, 0, 0.25 + i * 0.1));
   },
+  award() { [784, 988, 1175, 1568, 1319, 1568].forEach((f, i) => tone(f, 0.22, 'triangle', 0.16, 0, i * 0.09)); },
   water() { [880, 740, 988].forEach((f, i) => tone(f, 0.18, 'sine', 0.12, 0, 0.1 + i * 0.12)); },
 };
 const JOKE = 'I guess an apple a day does keep the doctor away!';
@@ -175,7 +177,7 @@ function reset() {
     moveT: 0, ready: tune.ready_time, headAngle: 0, chomp: 0,
     apple: { x: 13, y: 6, eaten: [false, false, false, false], born: 0 }, // first apple straight ahead
     parts: [], pops: [], rings: [], dead: 0, cause: '', shake: 0, newBest: false, overT: 0,
-    scene: null, chase: 0, chaseT: 0, // the cut-in after a finished apple: Sera chases Carus off the screen
+    scene: null, sceneQueue: [], tier: null, claim: null, chase: 0, chaseT: 0, // the cut-in after a finished apple: Sera chases Carus off the screen
   };
 }
 const speed = () => Math.min(tune.max_speed, tune.start_speed + tune.speed_per_apple * state.apples);
@@ -240,12 +242,24 @@ function moveSnake() {
       // a story scene at set apple counts only: the chase first, then the comic panels
       const sc = state.apples === tune.scene_chase_at ? 'chase' : state.apples === tune.scene_xray_at ? 'xray'
         : state.apples === tune.scene_heart_at ? 'heart' : null;
-      if (sc) {
-        state.scene = sc; state.chase = sc === 'chase' ? tune.chase_time : tune.panel_time; state.chaseT = 0;
-        sc === 'chase' ? sfx.chase() : sfx.finish(); events.push({ type: 'scene', scene: sc });
-      }
+      const list = sc ? [sc] : [];
+      if (state.apples === tune.award_silver_at) { list.push('silver'); state.tier = 'silver'; }
+      if (state.apples === tune.award_gold_at) { list.push('gold'); state.tier = 'gold'; }
+      state.sceneQueue = list.slice(1);
+      if (list.length) startScene(list[0]);
     }
   }
+}
+// Club tokens: earned at set apple counts, claimed by showing the screen to a club member.
+const TIERS = {
+  silver: { title: 'Silver Tier Gamer', name: 'Apple Snacker', color: '#8a9bb0', light: '#eef2f7' },
+  gold: { title: 'Gold Tier Gamer', name: 'Doctor Chaser', color: '#c8901e', light: '#fff4d6' },
+};
+function startScene(sc) {
+  state.scene = sc; state.chaseT = 0;
+  state.chase = sc === 'chase' ? tune.chase_time : TIERS[sc] ? tune.award_time : tune.panel_time;
+  if (sc === 'chase') sfx.chase(); else if (TIERS[sc]) sfx.award(); else sfx.finish();
+  events.push({ type: 'scene', scene: sc });
 }
 function crash(cause) {
   state.dead = 0.0001; state.cause = cause; state.shake = 0.35; sfx.crash();
@@ -258,7 +272,8 @@ function finishRun(full) {
   if (state.newBest) { best = state.score; saveBest(); }
   state.gained = full ? 'Sera is full!' : `Ouch! Sera bumped ${state.cause}`;
   state.overT = 0;
-  if (!full) sfx.water();
+  state.claim = state.tier; // the end of the run opens on the claim card when a token was earned
+  if (!full && !state.claim) sfx.water(); else if (state.claim) sfx.award();
   scene = full ? 'results' : 'over';
 }
 
@@ -453,7 +468,11 @@ function drawPlayfield() {
   drawFx();
   ctx.restore();
   drawHUD();
-  if (state.chase > 0) (state.scene === 'chase' ? drawChase : drawPanel)();
+  if (state.chase > 0) {
+    if (state.scene === 'chase') drawChase();
+    else if (TIERS[state.scene]) drawAward(state.scene, true);
+    else drawPanel();
+  }
   if (state.ready > 0 && scene === 'play') text('Go!', W / 2, BY + ROWS * CELL / 2, 72, C.pink, 'center', 'bold', C.ink);
 }
 
@@ -513,7 +532,8 @@ const scenes = {
       if (state.chase > 0) { // the finished-apple chase: play waits, Space skips it
         state.chaseT += dt; state.chase -= dt;
         if (state.chaseT > tune.chase_skip_lock && (pressed('Space') || pressed('Enter'))) state.chase = 0;
-        if (state.chase <= 0) { state.chase = 0; state.ready = tune.ready_time; state.queue = state.queue.slice(-1); }
+        if (state.chase <= 0 && state.sceneQueue.length) startScene(state.sceneQueue.shift());
+        else if (state.chase <= 0) { state.chase = 0; state.ready = tune.ready_time; state.queue = state.queue.slice(-1); }
         return;
       }
       if (state.dead > 0) {
@@ -543,16 +563,20 @@ const scenes = {
   over: {
     update(dt) {
       state.t += dt; state.overT += dt; updateFx(dt);
-      if (state.overT > tune.over_lock && (pressed('Space') || pressed('Enter') || pressed('KeyR'))) { reset(); scene = 'play'; sfx.start(); }
+      if (state.overT > tune.over_lock && (pressed('Space') || pressed('Enter') || pressed('KeyR'))) {
+        if (state.claim) { state.claim = null; state.overT = 0; sfx.water(); } else { reset(); scene = 'play'; sfx.start(); }
+      }
     },
-    draw() { drawPlayfield(); waterCard(); },
+    draw() { drawPlayfield(); if (state.claim) drawAward(state.claim, false); else waterCard(); },
   },
   results: {
     update(dt) {
       state.t += dt; state.overT += dt; updateFx(dt);
-      if (state.overT > tune.over_lock && (pressed('Space') || pressed('Enter'))) { reset(); scene = 'play'; sfx.start(); }
+      if (state.overT > tune.over_lock && (pressed('Space') || pressed('Enter'))) {
+        if (state.claim) { state.claim = null; state.overT = 0; } else { reset(); scene = 'play'; sfx.start(); }
+      }
     },
-    draw() { drawPlayfield(); endCard(state.gained || `Score ${state.score}`); },
+    draw() { drawPlayfield(); if (state.claim) { drawAward(state.claim, false); return; } endCard(state.gained || `Score ${state.score}`); },
   },
 };
 // Sera chases Carus across the board after a finished apple, with the joke above.
@@ -599,6 +623,52 @@ function drawPanel() {
   ctx.save(); ctx.globalAlpha = a;
   if (t > tune.chase_skip_lock) text('Space to carry on', W / 2, H - 22, 18, '#7a5546', 'center', 'normal');
   ctx.restore();
+}
+
+// A token card: the silver or gold Sera with a shine sweeping across, her tier and name.
+// live: shown mid-run when earned; otherwise it is the claim card at the end of the run.
+function drawAward(tier, live) {
+  const T = TIERS[tier], im = IMG[tier], t = live ? state.chaseT : state.overT;
+  const a = live ? Math.min(1, t / 0.25, state.chase / 0.25) : 1;
+  ctx.save(); ctx.globalAlpha = a;
+  ctx.fillStyle = 'rgba(243,233,210,0.8)'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(90,53,39,0.2)'; roundRect(W / 2 - 400 + 6, 70 + 10, 800, 580, 30); ctx.fill();
+  ctx.fillStyle = T.light; roundRect(W / 2 - 400, 70, 800, 580, 30); ctx.fill();
+  ctx.lineWidth = 6; ctx.strokeStyle = T.color; ctx.stroke();
+  ctx.lineWidth = 2.5; ctx.strokeStyle = C.ink; roundRect(W / 2 - 388, 82, 776, 556, 24); ctx.stroke();
+  text(live ? 'Token earned!' : 'You earned a club token!', W / 2, 118, 30, C.ink, 'center', 'bold');
+  // rays behind the token
+  const cx0 = W / 2, cy0 = 300;
+  ctx.save(); ctx.translate(cx0, cy0); ctx.rotate(state.t * 0.4); ctx.fillStyle = T.color; ctx.globalAlpha = a * 0.18;
+  for (let i = 0; i < 12; i++) { ctx.rotate(Math.PI / 6); ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-22, -190); ctx.lineTo(22, -190); ctx.closePath(); ctx.fill(); }
+  ctx.restore();
+  if (ready(im)) {
+    const s = 360 * (0.9 + 0.1 * Math.min(1, t / 0.3)) + Math.sin(state.t * 3) * 4;
+    const oc = shineCanvas(im, t);
+    ctx.drawImage(oc, cx0 - s / 2, cy0 - s / 2 - 10, s, s);
+  }
+  text(T.title, W / 2, 470, 26, T.color, 'center', 'bold', C.ink);
+  text(T.name, W / 2, 520, 52, '#fffaf0', 'center', 'bold', C.ink);
+  if (live) {
+    text('Keep it up! Claim it at the end of your run.', W / 2, 580, 21, '#7a5546', 'center', 'normal');
+    if (t > tune.chase_skip_lock) text('Space to carry on', W / 2, 615, 18, '#7a5546', 'center', 'normal');
+  } else {
+    text('Show this screen to a club member to claim your token.', W / 2, 580, 22, C.ink, 'center', 'bold');
+    if (state.overT > tune.over_lock) text('Space to continue', W / 2, 618, 20, C.pinkDark, 'center', 'bold');
+  }
+  ctx.restore();
+}
+// The token picture with a light streak passing over it (only where the picture is).
+const shineC = document.createElement('canvas'); shineC.width = shineC.height = 512;
+function shineCanvas(im, t) {
+  const g = shineC.getContext('2d'), S = 512;
+  g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, S, S); g.drawImage(im, 0, 0, S, S);
+  const p = ((t * 0.6) % 1.6) - 0.3, x = p * S * 1.4 - S * 0.2;
+  g.globalCompositeOperation = 'source-atop';
+  const gr = g.createLinearGradient(x - 45, 0, x + 45, 0); // a narrow band, slanted by the transform below
+  gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(0.5, 'rgba(255,255,255,0.6)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.save(); g.setTransform(1, 0, -0.35, 1, S * 0.18, 0); g.fillStyle = gr; g.fillRect(-S, 0, S * 3, S); g.restore();
+  return shineC;
 }
 
 // Game over after a crash: Carus brings dizzy Sera a glass of water.

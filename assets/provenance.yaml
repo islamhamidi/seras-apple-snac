@@ -50,3 +50,13 @@
   tool: "pasted in chat (references/pasted-5.jpg)"
   date: 2026-11-26
   ships: true
+- path: assets/token-silver.png
+  origin: you
+  tool: "pasted in chat (references/pasted-6.png)"
+  date: 2026-11-26
+  ships: true
+- path: assets/token-gold.png
+  origin: you
+  tool: "pasted in chat (references/pasted-7.png)"
+  date: 2026-11-26
+  ships: true
