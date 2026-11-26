@@ -1,0 +1,652 @@
+<!doctype html>
+<!-- PROTOTYPE - NOT FOR PRODUCTION -->
+<!-- Question: Is eating an apple bite by bite more satisfying than the old one-gulp snake? -->
+<!-- Date: 2026-11-26 -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Sera's Apple Snack</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #f3e9d2; overflow: hidden; touch-action: none; }
+  body { font-variant-numeric: tabular-nums; }
+  canvas { display: block; margin: 0 auto; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<script src="config.js"></script>
+<script src="assets/art.js"></script>
+<script>
+'use strict';
+// Sera's Apple Snack: a grid snake that eats a big 2x2 apple one quarter at a time.
+
+// ---- Built to be checked ----------------------------------------------------------------
+const params = new URLSearchParams(location.search);
+const tune = new Proxy({}, { get: (_, k) => CONFIG[k].value }); // live: tune.speed is CONFIG.speed.value
+const STEP = 1 / 60;            // simulation step in seconds; motion is per second, never per frame
+const W = 1280, H = 720;        // logical size
+const PIXEL = false;
+const FONT = '"Trebuchet MS", "Segoe UI", system-ui, sans-serif';
+const TITLE = 'Sera\'s Apple Snack';
+const CONTROLS = ['Arrows or WASD: steer Sera', 'Swipe on a phone', 'P: pause   M: mute'];
+const clock = window.GAME_CLOCK || { now: () => performance.now() / 1000 }; // a check may inject one
+const CHEAP = params.get('render') === 'cheap';
+let seed;
+function rng() { // mulberry32; every gameplay random call reads this, never Math.random
+  seed = (seed + 0x6D2B79F5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), seed | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+let fxSeed = 7; // cosmetic randomness (crumbs), kept apart so it never shifts gameplay
+function fxr() { fxSeed = (fxSeed * 16807) % 2147483647; return fxSeed / 2147483647; }
+const events = [];
+
+// ---- Palette (from Sera's and the apple's pictures) ---------------------------------------
+const C = {
+  ink: '#5a3527', green: '#9db57f', greenLight: '#b8cd98', greenDark: '#86a068',
+  cream: '#f4e6b8', pink: '#de8bb5', pinkDark: '#c0679a', red: '#b9524c', redDark: '#8f3a36',
+  bg: '#f3e9d2', tileA: '#f8f2de', tileB: '#e6efd2', flesh: '#f6e7b9', fleshEdge: '#e9cf8e',
+};
+
+// ---- Screen ---------------------------------------------------------------------------
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+function fit() {
+  const k = Math.min(innerWidth / W, innerHeight / H);
+  const s = k, r = s * (devicePixelRatio || 1);
+  canvas.width = Math.round(W * r); canvas.height = Math.round(H * r);
+  canvas.style.width = Math.round(W * s) + 'px'; canvas.style.height = Math.round(H * s) + 'px';
+  canvas.style.marginTop = Math.max(0, Math.floor((innerHeight - H * s) / 2)) + 'px';
+  ctx.setTransform(r, 0, 0, r, 0, 0); ctx.imageSmoothingEnabled = true;
+}
+addEventListener('resize', fit); fit();
+function clear(c) { ctx.fillStyle = c; ctx.fillRect(0, 0, W, H); }
+function text(s, x, y, size, c, align = 'center', weight = 'bold', outline = null) {
+  ctx.font = `${weight} ${size}px ${FONT}`; ctx.textAlign = align; ctx.textBaseline = 'middle';
+  if (outline) { ctx.lineWidth = Math.max(4, size / 6); ctx.strokeStyle = outline; ctx.lineJoin = 'round'; ctx.strokeText(s, x, y); }
+  ctx.fillStyle = c; ctx.fillText(s, x, y);
+}
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+
+// ---- Art: the person's own pictures ------------------------------------------------------
+const IMG = {};
+let imagesLeft = 0;
+for (const [k, src] of [['top', 'assets/sera-top.png'], ['face', 'assets/sera-face.png'], ['apple', 'assets/apple.png'],
+  ['water', 'assets/carus-water.webp'], ['chase', 'assets/sera-chase.webp']]) {
+  const im = new Image(); imagesLeft++;
+  im.onload = () => { imagesLeft--; appleCache.clear(); };
+  im.onerror = () => { imagesLeft--; };
+  im.src = (window.ART && window.ART[k]) || src; IMG[k] = im;
+}
+const ready = im => im && im.complete && im.naturalWidth > 0;
+// Sera's head inside sera-top.png (facing left): crop box and the head's centre within it.
+const HEAD = { sx: 38, sy: 286, sw: 226, sh: 192, cx: 128, cy: 97, h: 178 };
+
+// ---- Board ----------------------------------------------------------------------------
+const COLS = 26, ROWS = 14, CELL = 40;
+const BX = (W - COLS * CELL) / 2, BY = 112;
+const cx = c => BX + (c + 0.5) * CELL, cy = r => BY + (r + 0.5) * CELL;
+const DIRS = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
+const KEYMAP = { ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right' };
+const angleOf = d => Math.atan2(DIRS[d][1], DIRS[d][0]);
+
+// ---- Input: keys by position (event.code), OS key repeat ignored ------------------------
+const down = new Set(), hit = new Set();
+const pressed = code => hit.has(code);
+addEventListener('keydown', e => {
+  startAudio();
+  if (!e.repeat) { down.add(e.code); hit.add(e.code); }
+  if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+});
+addEventListener('keyup', e => down.delete(e.code));
+addEventListener('blur', () => { down.clear(); if (scene === 'play') scene = 'pause'; });
+// Touch: a swipe steers, a tap acts like Space.
+let swipe = null;
+addEventListener('pointerdown', e => { startAudio(); swipe = { x: e.clientX, y: e.clientY }; });
+addEventListener('pointerup', e => {
+  if (!swipe) return;
+  const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y; swipe = null;
+  if (Math.hypot(dx, dy) < 24) { hit.add('Space'); return; }
+  hit.add(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'ArrowRight' : 'ArrowLeft') : (dy > 0 ? 'ArrowDown' : 'ArrowUp'));
+});
+
+// ---- Audio: started on first input, mute on M --------------------------------------------
+let audio = null, muted = false;
+function startAudio() {
+  if (!audio) {
+    const ac = window.GAME_AUDIO || new (window.AudioContext || window.webkitAudioContext)();
+    const out = ac.createGain(); out.gain.value = muted ? 0 : tune.volume;
+    out.connect(ac.destination); audio = { ac, out };
+  }
+  if (audio.ac.state === 'suspended') audio.ac.resume();
+}
+function setMuted(m) { muted = m; if (audio) audio.out.gain.value = m ? 0 : tune.volume; }
+addEventListener('tune', () => setMuted(muted));
+function tone(freq, dur, type = 'square', vol = 0.3, slide = 0, delay = 0) {
+  if (!audio || muted) return;
+  const t = audio.ac.currentTime + delay, o = audio.ac.createOscillator(), g = audio.ac.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t);
+  if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, freq + slide), t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(audio.out); o.start(t); o.stop(t + dur);
+}
+function crunch(pitch = 1) { // a short filtered noise burst: an apple bite
+  if (!audio || muted) return;
+  const ac = audio.ac, n = Math.floor(ac.sampleRate * 0.09), buf = ac.createBuffer(1, n, ac.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (fxr() * 2 - 1) * Math.pow(1 - i / n, 2) * (i % 7 < 3 ? 1 : 0.4);
+  const src = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+  src.buffer = buf; f.type = 'bandpass'; f.frequency.value = 2400 * pitch; f.Q.value = 0.9; g.gain.value = 0.9;
+  src.connect(f).connect(g).connect(audio.out); src.start();
+  tone(520 * pitch, 0.06, 'triangle', 0.12, -200);
+}
+const sfx = {
+  bite(n) { crunch(1 + n * 0.12); },
+  finish() { [660, 830, 990, 1320].forEach((f, i) => tone(f, 0.14, 'triangle', 0.18, 0, i * 0.07)); },
+  crash() { tone(300, 0.45, 'sawtooth', 0.2, -220); tone(150, 0.5, 'square', 0.12, -90, 0.05); },
+  start() { tone(520, 0.08, 'triangle', 0.15); tone(780, 0.12, 'triangle', 0.15, 0, 0.08); },
+  chase() { // a scampering run: quick hops up and down
+    [523, 659, 587, 740, 659, 784, 698, 880].forEach((f, i) => tone(f, 0.09, 'square', 0.08, 0, 0.25 + i * 0.1));
+  },
+  water() { [880, 740, 988].forEach((f, i) => tone(f, 0.18, 'sine', 0.12, 0, 0.1 + i * 0.12)); },
+};
+const JOKE = 'I guess an apple a day does keep the doctor away!';
+
+// ---- Best score, kept between visits ------------------------------------------------------
+const BEST_KEY = 'seras-apple-snack-best';
+let best = 0;
+try { best = Number(localStorage.getItem(BEST_KEY)) || 0; } catch (e) { /* private mode */ }
+function saveBest() { try { localStorage.setItem(BEST_KEY, String(best)); } catch (e) { /* ignore */ } }
+
+// ---- The game state -------------------------------------------------------------------
+let scene, state;
+function reset() {
+  seed = Number(params.get('seed')) || CONFIG.seed;
+  const len = tune.start_length, hr = 7, hc = 8;
+  const body = []; for (let i = 0; i < len; i++) body.push([hc - i, hr]);
+  state = {
+    t: 0, score: 0, gained: '', apples: 0, bites: 0,
+    body, prev: body.map(p => p.slice()), dir: 'right', queue: [], grow: 0,
+    moveT: 0, ready: tune.ready_time, headAngle: 0, chomp: 0,
+    apple: { x: 13, y: 6, eaten: [false, false, false, false], born: 0 }, // first apple straight ahead
+    parts: [], pops: [], rings: [], dead: 0, cause: '', shake: 0, newBest: false, overT: 0,
+    chase: 0, chaseT: 0, // the cut-in after a finished apple: Sera chases Carus off the screen
+  };
+}
+const speed = () => Math.min(tune.max_speed, tune.start_speed + tune.speed_per_apple * state.apples);
+
+function occupied(x, y) { return state.body.some(p => p[0] === x && p[1] === y); }
+function spawnApple() {
+  const spots = [];
+  for (let y = 0; y < ROWS - 1; y++) for (let x = 0; x < COLS - 1; x++) {
+    if (occupied(x, y) || occupied(x + 1, y) || occupied(x, y + 1) || occupied(x + 1, y + 1)) continue;
+    const [hx, hy] = state.body[0];
+    if (Math.abs(hx - x - 0.5) + Math.abs(hy - y - 0.5) < 3) continue; // never right under Sera's nose
+    spots.push([x, y]);
+  }
+  if (!spots.length) return false;
+  const [x, y] = spots[Math.floor(rng() * spots.length)];
+  state.apple = { x, y, eaten: [false, false, false, false], born: state.t };
+  return true;
+}
+
+function burst(x, y, n, colors, spd = 220) {
+  for (let i = 0; i < n; i++) {
+    const a = fxr() * Math.PI * 2, v = spd * (0.4 + fxr() * 0.8);
+    state.parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 80, life: 0.5 + fxr() * 0.4, max: 0.9,
+      r: 3 + fxr() * 4, c: colors[Math.floor(fxr() * colors.length)], rot: fxr() * 6 });
+  }
+}
+function pop(x, y, s, c, size = 26) { state.pops.push({ x, y, s, c, size, life: 0.9 }); }
+
+function moveSnake() {
+  // take the next queued turn that is not a reversal
+  while (state.queue.length) {
+    const d = state.queue.shift();
+    const [ox, oy] = DIRS[state.dir], [nx, ny] = DIRS[d];
+    if (d !== state.dir && !(ox === -nx && oy === -ny)) { state.dir = d; break; }
+  }
+  const [dx, dy] = DIRS[state.dir], [hx, hy] = state.body[0];
+  const nx = hx + dx, ny = hy + dy;
+  if (nx < 0 || ny < 0 || nx >= COLS || ny >= ROWS) return crash('the garden wall');
+  const tailMoves = state.grow === 0;
+  const hitsSelf = state.body.some((p, i) => p[0] === nx && p[1] === ny && !(tailMoves && i === state.body.length - 1));
+  if (hitsSelf) return crash('her own tail');
+  state.prev = state.body.map(p => p.slice());
+  state.body.unshift([nx, ny]);
+  if (state.grow > 0) state.grow--; else state.body.pop();
+  // a bite: the head entered an uneaten quarter of the apple
+  const a = state.apple, qx = nx - a.x, qy = ny - a.y;
+  if (qx >= 0 && qx <= 1 && qy >= 0 && qy <= 1 && !a.eaten[qy * 2 + qx]) {
+    a.eaten[qy * 2 + qx] = true; state.bites++;
+    const n = a.eaten.filter(Boolean).length;
+    state.grow += tune.growth_per_bite; state.score += tune.bite_score; state.chomp = tune.chomp_time;
+    burst(cx(nx), cy(ny), 14, [C.red, C.redDark, C.flesh, C.fleshEdge], 200);
+    pop(cx(nx), cy(ny) - 24, `+${tune.bite_score}`, C.ink);
+    sfx.bite(n); events.push({ type: 'bite', n });
+    if (n === 4) {
+      state.apples++; state.score += tune.apple_bonus;
+      const ax = BX + (a.x + 1) * CELL, ay = BY + (a.y + 1) * CELL;
+      burst(ax, ay, 30, [C.red, C.flesh, C.pink, C.green, '#f3c64d'], 320);
+      state.rings.push({ x: ax, y: ay, life: 0.6 });
+      pop(ax, ay - 46, `Yum! +${tune.apple_bonus}`, C.pinkDark, 34);
+      sfx.finish(); events.push({ type: 'apple', apples: state.apples });
+      if (!spawnApple()) { finishRun(true); return; }
+      state.chase = tune.chase_time; state.chaseT = 0; sfx.chase(); events.push({ type: 'chase' });
+    }
+  }
+}
+function crash(cause) {
+  state.dead = 0.0001; state.cause = cause; state.shake = 0.35; sfx.crash();
+  const [hx, hy] = state.body[0];
+  burst(cx(hx), cy(hy), 18, [C.green, C.pink, C.cream], 240);
+  events.push({ type: 'crash', cause });
+}
+function finishRun(full) {
+  state.newBest = state.score > best;
+  if (state.newBest) { best = state.score; saveBest(); }
+  state.gained = full ? 'Sera is full!' : `Ouch! Sera bumped ${state.cause}`;
+  state.overT = 0;
+  if (!full) sfx.water();
+  scene = full ? 'results' : 'over';
+}
+
+function updateFx(dt) {
+  for (const p of state.parts) { p.life -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 600 * dt; p.vx *= 0.98; p.rot += dt * 8; }
+  state.parts = state.parts.filter(p => p.life > 0);
+  for (const p of state.pops) { p.life -= dt; p.y -= 40 * dt; }
+  state.pops = state.pops.filter(p => p.life > 0);
+  for (const r of state.rings) r.life -= dt;
+  state.rings = state.rings.filter(r => r.life > 0);
+  state.shake = Math.max(0, state.shake - dt);
+  state.chomp = Math.max(0, state.chomp - dt);
+}
+
+// ---- Drawing --------------------------------------------------------------------------
+const FLOWERS = []; // fixed decorations around the board (not gameplay)
+{ let s = 3; const r = () => { s = (s * 48271) % 2147483647; return s / 2147483647; };
+  for (let i = 0; i < 40; i++) {
+    const x = r() * W, y = r() * H;
+    if (x > BX - 26 && x < BX + COLS * CELL + 26 && y > BY - 26 && y < BY + ROWS * CELL + 26) continue;
+    if (y < 96 && x > 260 && x < 1020) continue; // keep the HUD clear
+    FLOWERS.push({ x, y, s: 6 + r() * 7, a: r() * 6, pink: r() > 0.35 });
+  }
+}
+function flower(x, y, s, a, pink = true) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(a);
+  ctx.lineWidth = Math.max(1.5, s * 0.18); ctx.strokeStyle = C.ink;
+  ctx.fillStyle = pink ? C.pink : '#f6f0e0';
+  for (let i = 0; i < 5; i++) {
+    const t = i / 5 * Math.PI * 2;
+    ctx.beginPath(); ctx.arc(Math.cos(t) * s * 0.62, Math.sin(t) * s * 0.62, s * 0.52, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  }
+  ctx.fillStyle = pink ? C.pink : '#f6f0e0';
+  for (let i = 0; i < 5; i++) { const t = i / 5 * Math.PI * 2; ctx.beginPath(); ctx.arc(Math.cos(t) * s * 0.62, Math.sin(t) * s * 0.62, s * 0.52 - ctx.lineWidth * 0.6, 0, Math.PI * 2); ctx.fill(); }
+  ctx.fillStyle = '#f3d36b'; ctx.beginPath(); ctx.arc(0, 0, s * 0.32, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.restore();
+}
+function drawGarden() {
+  clear(C.bg);
+  for (const f of FLOWERS) flower(f.x, f.y, f.s, f.a, f.pink);
+  // board: soft shadow, rounded frame, checker tiles
+  ctx.save();
+  ctx.fillStyle = 'rgba(90,53,39,0.15)'; roundRect(BX - 14, BY - 8, COLS * CELL + 28, ROWS * CELL + 28, 24); ctx.fill();
+  ctx.fillStyle = '#cfe0b1'; roundRect(BX - 14, BY - 14, COLS * CELL + 28, ROWS * CELL + 28, 24); ctx.fill();
+  ctx.lineWidth = 4; ctx.strokeStyle = C.ink; ctx.stroke();
+  roundRect(BX, BY, COLS * CELL, ROWS * CELL, 10); ctx.clip();
+  for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
+    ctx.fillStyle = (x + y) % 2 ? C.tileB : C.tileA; ctx.fillRect(BX + x * CELL, BY + y * CELL, CELL, CELL);
+  }
+  ctx.restore();
+  ctx.lineWidth = 3; ctx.strokeStyle = C.ink; roundRect(BX, BY, COLS * CELL, ROWS * CELL, 10); ctx.stroke();
+}
+
+// The apple, with the eaten quarters bitten out (cached per bite mask).
+const appleCache = new Map();
+const AP = 2.9; // the apple picture is drawn this many cells wide (the fruit itself fills the 2x2 block)
+function appleCanvas(eaten) {
+  const key = eaten.map(Number).join('');
+  if (appleCache.has(key)) return appleCache.get(key);
+  const R = 3, size = Math.round(AP * CELL * R), oc = document.createElement('canvas');
+  oc.width = oc.height = size; const g = oc.getContext('2d');
+  if (ready(IMG.apple)) g.drawImage(IMG.apple, 0, 0, size, size);
+  else { g.fillStyle = C.red; g.beginPath(); g.arc(size / 2, size / 2, size * 0.33, 0, 7); g.fill(); }
+  const c0 = size / 2, c1 = size / 2 + size * 0.02; // the fruit's centre sits a little low in the picture
+  const bitePath = (grow) => {
+    const p = new Path2D(), ins = size * 0.03 - grow, r = size * 0.05 + grow, far = size;
+    for (let q = 0; q < 4; q++) {
+      if (!eaten[q]) continue;
+      const dx = q % 2 ? 1 : -1, dy = q < 2 ? -1 : 1;
+      const hN = eaten[q ^ 1], vN = eaten[q ^ 2];      // neighbour across the vertical / horizontal centre line
+      const ex = c0 + dx * (hN ? -size * 0.02 : ins);   // inner vertical edge
+      const ey = c1 + dy * (vN ? -size * 0.02 : ins);   // inner horizontal edge
+      const x0 = Math.min(ex, c0 + dx * far), x1 = Math.max(ex, c0 + dx * far);
+      const y0 = Math.min(ey, c1 + dy * far), y1 = Math.max(ey, c1 + dy * far);
+      p.rect(x0, y0, x1 - x0, y1 - y0);
+      // tooth marks along each inner edge whose neighbour is still there
+      const n = 4;
+      if (!hN) for (let i = 0; i <= n; i++) { const yy = ey + dy * (i / n) * size * 0.4; p.moveTo(ex + r, yy); p.arc(ex, yy, r, 0, Math.PI * 2); }
+      if (!vN) for (let i = 0; i <= n; i++) { const xx = ex + dx * (i / n) * size * 0.4; p.moveTo(xx + r, ey); p.arc(xx, ey, r, 0, Math.PI * 2); }
+    }
+    return p;
+  };
+  if (eaten.some(Boolean)) {
+    g.save(); g.globalCompositeOperation = 'source-atop';
+    g.fillStyle = C.fleshEdge; g.fill(bitePath(size * 0.035));
+    g.fillStyle = C.flesh; g.fill(bitePath(size * 0.022));
+    g.restore();
+    g.save(); g.globalCompositeOperation = 'destination-out'; g.fill(bitePath(0)); g.restore();
+  }
+  appleCache.set(key, oc); return oc;
+}
+function drawAppleAt(x, y, eaten, scale = 1, bob = 0) {
+  const s = AP * CELL * scale;
+  ctx.fillStyle = 'rgba(90,53,39,0.16)';
+  ctx.beginPath(); ctx.ellipse(x, y + CELL * 0.95 * scale, CELL * 0.85 * scale, CELL * 0.22 * scale, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.drawImage(appleCanvas(eaten), x - s / 2, y - s / 2 - CELL * 0.12 * scale + bob, s, s);
+}
+function drawApple() {
+  const a = state.apple, x = BX + (a.x + 1) * CELL, y = BY + (a.y + 1) * CELL;
+  const age = state.t - a.born, pop = Math.min(1, age / 0.25);
+  const sc = pop < 1 ? 0.4 + 0.6 * Math.sin(pop * Math.PI / 2) * 1.08 : 1 + Math.sin(state.t * 3) * 0.015;
+  drawAppleAt(x, y, a.eaten, sc);
+}
+
+// Sera: a smooth tapering body through the cells, her rattle, and her head from her picture.
+function snakePoints() {
+  const f = state.dead || state.ready > 0 ? 1 : Math.min(1, state.moveT * speed() + ALPHA * STEP * speed());
+  const cur = state.body, prev = state.prev;
+  return cur.map((c, i) => {
+    const p = prev[i] || prev[prev.length - 1];
+    return [cx(p[0] + (c[0] - p[0]) * f), cy(p[1] + (c[1] - p[1]) * f)];
+  });
+}
+function drawSera(pts, headAngle, chomp = 0, flash = false) {
+  if (pts.length < 2) return;
+  const n = pts.length, wMax = CELL * 0.7;
+  const widthAt = i => { const t = i / (n - 1); return t < 0.55 ? wMax : wMax * (1 - (t - 0.55) / 0.45 * 0.55); };
+  ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  if (flash) ctx.globalAlpha = 0.45;
+  // soft shadow
+  ctx.strokeStyle = 'rgba(90,53,39,0.16)';
+  for (let i = n - 1; i > 0; i--) { ctx.lineWidth = widthAt(i); ctx.beginPath(); ctx.moveTo(pts[i][0] + 3, pts[i][1] + 5); ctx.lineTo(pts[i - 1][0] + 3, pts[i - 1][1] + 5); ctx.stroke(); }
+  // rattle at the tail
+  const [tx, ty] = pts[n - 1], [ux, uy] = pts[n - 2];
+  let ta = Math.atan2(ty - uy, tx - ux); if (tx === ux && ty === uy) ta = Math.atan2(pts[0][1] - ty, pts[0][0] - tx) + Math.PI;
+  ctx.save(); ctx.translate(tx, ty); ctx.rotate(ta); ctx.lineWidth = 2.5; ctx.strokeStyle = C.ink;
+  const rw = widthAt(n - 1);
+  [[rw * 0.25, rw * 0.62], [rw * 0.75, rw * 0.5], [rw * 1.15, rw * 0.38], [rw * 1.45, rw * 0.24]].forEach(([x, r]) => {
+    ctx.fillStyle = C.cream; ctx.beginPath(); ctx.ellipse(x, 0, r * 0.62, r, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  });
+  ctx.restore();
+  // outline, then body, then a lighter back stripe
+  ctx.strokeStyle = C.ink;
+  for (let i = n - 1; i > 0; i--) { ctx.lineWidth = widthAt(i) + 6; ctx.beginPath(); ctx.moveTo(...pts[i]); ctx.lineTo(...pts[i - 1]); ctx.stroke(); }
+  ctx.strokeStyle = C.green;
+  for (let i = n - 1; i > 0; i--) { ctx.lineWidth = widthAt(i); ctx.beginPath(); ctx.moveTo(...pts[i]); ctx.lineTo(...pts[i - 1]); ctx.stroke(); }
+  ctx.strokeStyle = C.greenLight;
+  for (let i = n - 1; i > 0; i--) { ctx.lineWidth = widthAt(i) * 0.28; ctx.beginPath(); ctx.moveTo(...pts[i]); ctx.lineTo(...pts[i - 1]); ctx.stroke(); }
+  // little back spots every few segments
+  ctx.fillStyle = C.greenDark;
+  for (let i = 2; i < n - 1; i += 2) { const [x, y] = pts[i]; ctx.beginPath(); ctx.arc(x, y, widthAt(i) * 0.09, 0, Math.PI * 2); ctx.fill(); }
+  // head
+  const [hx, hy] = pts[0], bulge = 1 + (chomp > 0 ? Math.sin((chomp / tune.chomp_time) * Math.PI) * 0.16 : 0);
+  ctx.translate(hx, hy); ctx.rotate(headAngle + Math.PI);
+  const k = (CELL * 1.5 / HEAD.h) * bulge;
+  if (ready(IMG.top)) {
+    ctx.drawImage(IMG.top, HEAD.sx, HEAD.sy, HEAD.sw, HEAD.sh, -HEAD.cx * k, -HEAD.cy * k, HEAD.sw * k, HEAD.sh * k);
+  } else { // drawn stand-in until the picture loads
+    ctx.fillStyle = C.green; ctx.strokeStyle = C.ink; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.ellipse(0, 0, CELL * 0.6, CELL * 0.5, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawFx() {
+  for (const r of state.rings) {
+    const t = 1 - r.life / 0.6; ctx.strokeStyle = `rgba(222,139,181,${1 - t})`; ctx.lineWidth = 6 * (1 - t) + 1;
+    ctx.beginPath(); ctx.arc(r.x, r.y, 20 + t * 90, 0, Math.PI * 2); ctx.stroke();
+  }
+  for (const p of state.parts) {
+    ctx.save(); ctx.globalAlpha = Math.min(1, p.life / 0.3); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
+    ctx.fillStyle = p.c; ctx.strokeStyle = C.ink; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(-p.r, -p.r * 0.6); ctx.lineTo(p.r, -p.r * 0.8); ctx.lineTo(p.r * 0.6, p.r); ctx.lineTo(-p.r * 0.8, p.r * 0.7); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.restore();
+  }
+  for (const p of state.pops) {
+    ctx.save(); ctx.globalAlpha = Math.min(1, p.life / 0.4);
+    text(p.s, p.x, p.y, p.size, p.c, 'center', 'bold', '#fffaf0'); ctx.restore();
+  }
+}
+
+function drawHUD() {
+  // left: score with a small apple
+  drawAppleAt(BX + 26, 52, [false, false, false, false], 0.62);
+  text(`${state.score}`, BX + 62, 54, 38, C.ink, 'left');
+  text('SCORE', BX + 64, 24, 15, C.pinkDark, 'left');
+  // centre: the title
+  text(TITLE, W / 2, 50, 34, C.green, 'center', 'bold', C.ink);
+  // right: apples eaten and best
+  const rx = BX + COLS * CELL;
+  text(`${Math.max(best, state.score)}`, rx, 54, 38, C.ink, 'right');
+  text('BEST', rx - 2, 24, 15, C.pinkDark, 'right');
+  text(`Apples ${state.apples}`, rx - 120, 54, 22, C.ink, 'right', 'bold');
+}
+
+function drawPlayfield() {
+  ctx.save();
+  if (state.shake > 0) { const m = state.shake * 22; ctx.translate(Math.sin(state.t * 90) * m, Math.cos(state.t * 77) * m * 0.6); }
+  drawGarden(); drawApple();
+  const flash = state.dead > 0 && Math.floor(state.dead * 12) % 2 === 0;
+  drawSera(snakePoints(), state.headAngle, state.chomp, flash);
+  drawFx();
+  ctx.restore();
+  drawHUD();
+  if (state.chase > 0) drawChase();
+  if (state.ready > 0 && scene === 'play') text('Go!', W / 2, BY + ROWS * CELL / 2, 72, C.pink, 'center', 'bold', C.ink);
+}
+
+function card(w, h) {
+  ctx.fillStyle = 'rgba(243,233,210,0.72)'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(90,53,39,0.2)'; roundRect(W / 2 - w / 2 + 6, H / 2 - h / 2 + 10, w, h, 28); ctx.fill();
+  ctx.fillStyle = '#fffaf0'; roundRect(W / 2 - w / 2, H / 2 - h / 2, w, h, 28); ctx.fill();
+  ctx.lineWidth = 4; ctx.strokeStyle = C.ink; ctx.stroke();
+}
+function face(x, y, s, wobble = 0) {
+  if (!ready(IMG.face)) return;
+  ctx.save(); ctx.translate(x, y); ctx.rotate(wobble);
+  ctx.drawImage(IMG.face, 250, 280, 520, 480, -s / 2, -s * 480 / 520 / 2, s, s * 480 / 520); ctx.restore();
+}
+
+// ---- Scenes ---------------------------------------------------------------------------
+const scenes = {
+  figures: {
+    update(dt) { state.t += dt; },
+    draw() {
+      clear(C.bg);
+      text('Figures', W / 2, 50, 36, C.ink);
+      // Sera in an S-curve
+      const pts = []; for (let i = 0; i < 16; i++) { const t = i / 15; pts.push([520 - t * 380, 260 + Math.sin(t * Math.PI * 2) * 70]); }
+      drawSera(pts, 0, 0);
+      text('Sera', 330, 380, 26, C.ink);
+      face(900, 250, 220);
+      text('Sera (title and game over)', 900, 380, 22, C.ink);
+      const stages = [[[false, false, false, false], 'Apple'], [[false, false, true, false], '1 bite'],
+        [[false, false, true, true], '2 bites'], [[true, false, true, true], '3 bites'], [[true, true, true, true], 'eaten']];
+      stages.forEach(([e, name], i) => { const x = 200 + i * 220; drawAppleAt(x, 530, e, 1.2); text(name, x, 640, 24, C.ink); });
+    },
+  },
+  title: {
+    update(dt) {
+      state.t += dt;
+      if (pressed('Enter') || pressed('Space')) { reset(); scene = 'play'; sfx.start(); }
+    },
+    draw() {
+      drawGarden();
+      ctx.fillStyle = 'rgba(243,233,210,0.55)'; ctx.fillRect(0, 0, W, H);
+      card(760, 600);
+      face(W / 2, 185, 230, Math.sin(state.t * 2) * 0.05);
+      text(TITLE, W / 2, 345, 62, C.green, 'center', 'bold', C.ink);
+      text('Eat the apple one bite at a time. Every bite makes Sera longer.', W / 2, 395, 22, C.ink, 'center', 'normal');
+      CONTROLS.forEach((c, i) => text(c, W / 2, 440 + i * 32, 21, '#7a5546', 'center', 'normal'));
+      const blink = 0.75 + Math.sin(state.t * 5) * 0.25;
+      ctx.save(); ctx.globalAlpha = blink; text('Press Space to start', W / 2, 565, 34, C.pink, 'center', 'bold', C.ink); ctx.restore();
+      if (best > 0) text(`Best: ${best}`, W / 2, 610, 20, C.ink, 'center', 'bold');
+    },
+  },
+  play: {
+    update(dt) {
+      if (pressed('KeyP') || pressed('Escape')) { scene = 'pause'; return; }
+      state.t += dt; updateFx(dt);
+      for (const k in KEYMAP) if (pressed(k) && state.queue.length < 3) state.queue.push(KEYMAP[k]);
+      if (state.chase > 0) { // the finished-apple chase: play waits, Space skips it
+        state.chaseT += dt; state.chase -= dt;
+        if (state.chaseT > tune.chase_skip_lock && (pressed('Space') || pressed('Enter'))) state.chase = 0;
+        if (state.chase <= 0) { state.chase = 0; state.ready = tune.ready_time; state.queue = state.queue.slice(-1); }
+        return;
+      }
+      if (state.dead > 0) {
+        state.dead += dt;
+        if (state.dead >= tune.crash_delay) finishRun(false);
+        return;
+      }
+      // the head swings smoothly toward where Sera is going
+      const target = angleOf(state.queue.length && state.ready > 0 ? state.queue[0] : state.dir);
+      let da = target - state.headAngle; da = Math.atan2(Math.sin(da), Math.cos(da));
+      state.headAngle += da * Math.min(1, tune.head_turn_rate * dt);
+      if (state.ready > 0) { state.ready -= dt; return; }
+      state.moveT += dt;
+      const interval = 1 / speed();
+      if (state.moveT >= interval) { state.moveT -= interval; moveSnake(); }
+    },
+    draw() { drawPlayfield(); },
+  },
+  pause: {
+    update() { if (pressed('KeyP') || pressed('Escape') || pressed('Space')) scene = 'play'; },
+    draw() {
+      drawPlayfield(); card(460, 200);
+      text('Paused', W / 2, H / 2 - 30, 52, C.green, 'center', 'bold', C.ink);
+      text('P or Space to carry on', W / 2, H / 2 + 40, 24, C.ink, 'center', 'normal');
+    },
+  },
+  over: {
+    update(dt) {
+      state.t += dt; state.overT += dt; updateFx(dt);
+      if (state.overT > tune.over_lock && (pressed('Space') || pressed('Enter') || pressed('KeyR'))) { reset(); scene = 'play'; sfx.start(); }
+    },
+    draw() { drawPlayfield(); waterCard(); },
+  },
+  results: {
+    update(dt) {
+      state.t += dt; state.overT += dt; updateFx(dt);
+      if (state.overT > tune.over_lock && (pressed('Space') || pressed('Enter'))) { reset(); scene = 'play'; sfx.start(); }
+    },
+    draw() { drawPlayfield(); endCard(state.gained || `Score ${state.score}`); },
+  },
+};
+// Sera chases Carus across the board after a finished apple, with the joke above.
+function drawChase() {
+  const p = state.chaseT / tune.chase_time;
+  ctx.save();
+  ctx.fillStyle = `rgba(243,233,210,${Math.min(0.55, p * 4)})`; ctx.fillRect(0, 0, W, H);
+  // joke banner
+  const pop = Math.min(1, state.chaseT / 0.25), bs = 0.85 + 0.15 * pop;
+  ctx.save(); ctx.translate(W / 2, BY + 70); ctx.scale(bs, bs); ctx.globalAlpha = pop;
+  ctx.fillStyle = 'rgba(90,53,39,0.2)'; roundRect(-454, -34, 920, 78, 26); ctx.fill();
+  ctx.fillStyle = '#fffaf0'; roundRect(-460, -40, 920, 78, 26); ctx.fill();
+  ctx.lineWidth = 4; ctx.strokeStyle = C.ink; ctx.stroke();
+  text(JOKE, 0, 0, 30, C.ink, 'center', 'bold');
+  ctx.restore();
+  // the run: Sera after Carus, left to right, with little hops and dust
+  if (ready(IMG.chase)) {
+    const h = 330, w = h * IMG.chase.naturalWidth / IMG.chase.naturalHeight;
+    const x = -w + p * (W + w * 1.05), hop = Math.abs(Math.sin(state.chaseT * 15)) * 12;
+    const y = BY + ROWS * CELL / 2 + 60 - hop;
+    ctx.fillStyle = 'rgba(90,53,39,0.15)';
+    ctx.beginPath(); ctx.ellipse(x + w / 2, y + h * 0.46 + hop, w * 0.42, 16, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.drawImage(IMG.chase, x, y - h / 2, w, h);
+  }
+  if (state.chaseT > tune.chase_skip_lock) text('Space to skip', W / 2, BY + ROWS * CELL - 24, 18, '#7a5546', 'center', 'normal');
+  ctx.restore();
+}
+
+// Game over after a crash: Carus brings dizzy Sera a glass of water.
+function waterCard() {
+  card(860, 480);
+  const L = W / 2 - 225, R = W / 2 + 195;
+  if (ready(IMG.water)) {
+    const sh = 1820, sw = 1740, h = 390, w = h * sw / sh, bob = Math.sin(state.t * 2.5) * 4;
+    ctx.drawImage(IMG.water, 60, 60, sw, sh, L - w / 2, H / 2 - h / 2 + bob, w, h);
+  }
+  text('Ouch!', R, H / 2 - 170, 52, C.pink, 'center', 'bold', C.ink);
+  text(`Sera bumped ${state.cause}.`, R, H / 2 - 115, 24, C.ink, 'center', 'bold');
+  text('Carus brings her some water.', R, H / 2 - 82, 21, '#7a5546', 'center', 'normal');
+  text(`${state.score}`, R, H / 2 - 5, 64, C.green, 'center', 'bold', C.ink);
+  text(`${state.apples} apple${state.apples === 1 ? '' : 's'} · ${state.bites} bites · best ${best}`, R, H / 2 + 55, 20, '#7a5546', 'center', 'normal');
+  if (state.newBest) {
+    ctx.save(); ctx.translate(R + 150, H / 2 - 30); ctx.rotate(-0.18 + Math.sin(state.t * 4) * 0.04);
+    ctx.fillStyle = C.pink; roundRect(-64, -20, 128, 40, 14); ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = C.ink; ctx.stroke();
+    text('New best!', 0, 1, 21, '#fffaf0', 'center', 'bold'); ctx.restore();
+  }
+  if (state.overT > tune.over_lock) text('Space to play again', R, H / 2 + 150, 30, C.pink, 'center', 'bold', C.ink);
+}
+
+function endCard(headline) {
+  card(640, 470);
+  face(W / 2, H / 2 - 130, 170, Math.sin(state.t * 3) * 0.06);
+  text(headline, W / 2, H / 2 - 20, 34, C.ink);
+  text(`${state.score}`, W / 2, H / 2 + 45, 64, C.green, 'center', 'bold', C.ink);
+  text(`${state.apples} apple${state.apples === 1 ? '' : 's'} · ${state.bites} bites · best ${best}`, W / 2, H / 2 + 100, 22, '#7a5546', 'center', 'normal');
+  if (state.newBest) {
+    ctx.save(); ctx.translate(W / 2 + 200, H / 2 + 30); ctx.rotate(-0.18 + Math.sin(state.t * 4) * 0.04);
+    ctx.fillStyle = C.pink; roundRect(-74, -22, 148, 44, 14); ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = C.ink; ctx.stroke();
+    text('New best!', 0, 1, 24, '#fffaf0', 'center', 'bold'); ctx.restore();
+  }
+  if (state.overT > tune.over_lock) text('Press Space to play again', W / 2, H / 2 + 170, 28, C.pink, 'center', 'bold', C.ink);
+}
+
+// ---- Loop: fixed step, frame time clamped ---------------------------------------------
+function step() {
+  if (pressed('KeyM')) { setMuted(!muted); hit.delete('KeyM'); }
+  scenes[scene].update(STEP); hit.clear();
+}
+let last, acc = 0, ALPHA = 1;
+function tick() {
+  const now = clock.now();
+  acc += Math.min(now - last, 0.25); last = now;
+  while (acc >= STEP) { step(); acc -= STEP; }
+  ALPHA = acc / STEP;
+  drawFrame();
+}
+function drawFrame() {
+  scenes[scene].draw();
+  if (muted) text('muted', W - 20, H - 18, 16, C.ink, 'right', 'normal');
+}
+function frame() { tick(); requestAnimationFrame(frame); }
+function timer() { if (document.visibilityState === 'visible' && clock.now() - last > 0.1) tick(); }
+
+// ---- What a check can read and drive (?manual=1 stops the loop; players never see it) ----
+window.game = {
+  get scene() { return scene; },
+  get state() { return state; },
+  press(code) { hit.add(code); },
+  hold(code, on) { on ? down.add(code) : down.delete(code); },
+  get events() { return events; },
+  step(n = 1, draw = true, alpha = 1) {
+    for (let i = 0; i < n; i++) step();
+    if (draw) { ALPHA = alpha; drawFrame(); }
+  },
+};
+
+reset();
+scene = params.get('scene') || 'title';
+last = clock.now();
+if (params.get('manual') === '1') drawFrame();
+else { requestAnimationFrame(frame); setInterval(timer, 50); }
+</script>
+</body>
+</html>
