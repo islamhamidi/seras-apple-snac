@@ -19,7 +19,7 @@
 </head>
 <body>
 <canvas id="game"></canvas>
-<script src="config.js"></script>
+<script src="config.js?v=2"></script>
 <script src="assets/art.js"></script>
 <script>
 'use strict';
@@ -97,7 +97,7 @@ function picC(k, cx, cy, w, h, rot = 0) { if (!ready(IMG[k])) return; ctx.save()
 
 // ---- Numbers ------------------------------------------------------------------------------
 const UNITS = ['K', 'M', 'B', 'T', 'Qa', 'Qi', 'Sx', 'Sp', 'Oc'];
-const fmtX = m => (m < 10 ? m.toFixed(1).replace(/\.0$/, '') : fmt(m)); // a multiplier: x1.5, x12, x1.2K
+const fmtX = m => (m < 10 ? String(+m.toFixed(2)) : fmt(m)); // a multiplier: x1.5, x12, x1.2K
 function fmt(n) {
   n = Math.floor(n + 1e-6);
   if (n < 1000) return String(n);
@@ -110,7 +110,7 @@ const SAVE_KEY = 'seras-orchard-save-v1';
 function freshSave() {
   return { apples: 0, loopApples: 0, totalApples: 0, vitamins: 0, loop: 1,
     up: { bites: 0, juicy: 0, slow: 0, life: 0, help: 0 }, helpers: { snacklet: 0, carus: 0, cart: 0 },
-    appetite: 0, firstRun: true, taps: 0, runs: 0, bestRun: 0, name: '', ctrl: 'arrows', lastSeen: Date.now(), seenLoop: 1 };
+    appetite: 0, pool: 0, loopRuns: 0, firstRun: true, taps: 0, runs: 0, bestRun: 0, name: '', ctrl: 'arrows', lastSeen: Date.now(), seenLoop: 1 };
 }
 let S = freshSave();
 if (!CHECKED && params.get('reset') !== '1') {
@@ -230,10 +230,18 @@ document.addEventListener('gesturestart', e => e.preventDefault());
 
 // ---- The economy --------------------------------------------------------------------------
 const mult = () => 1 + S.vitamins * tune.vitamin_bonus;
-const baseTap = () => (tune.tap_base + S.up.bites * tune.bites_per_level) * mult();
+// Bigger Bites milestones: tap power doubles at levels first, first*step, first*step^2 ...
+const milestoneAt = k => Math.round(tune.milestone_first * Math.pow(tune.milestone_step, k));
+function milestonesHit(lv = S.up.bites) { let k = 0; while (lv >= milestoneAt(k)) k++; return k; }
+const baseTap = () => (tune.tap_base + S.up.bites * tune.bites_per_level) * Math.pow(tune.milestone_mult, milestonesHit()) * mult();
 const tapValue = () => baseTap() * (T.frenzy > 0 ? tune.frenzy_mult : 1);
 const runMult = () => 1 + S.up.juicy * tune.juicy_per_level;
-const appetiteNeed = () => (S.firstRun ? tune.appetite_first : tune.appetite_taps);
+// each run in a loop needs more taps than the last; the check-up resets it
+const appetiteNeed = () => (S.firstRun ? tune.appetite_first : Math.round(tune.appetite_taps * Math.pow(tune.appetite_growth, S.loopRuns)));
+// A run multiplies the apples the tree gave since the last run (the pool), never less than a floor.
+const runPool = () => Math.max(S.pool, baseTap() * tune.run_floor_taps);
+const biteValue = () => R.pool * tune.bite_share * runMult();
+const appleValue = n => R.pool * tune.apple_share * runMult() * (n > 2 ? tune.big_apple_mult : 1);
 const loopGoal = (l = S.loop) => tune.loop_goal * Math.pow(tune.loop_goal_mult, l - 1);
 const vitaminsNow = () => Math.floor(Math.sqrt(S.loopApples / tune.vitamin_div));
 const checkupReady = () => S.loopApples >= loopGoal();
@@ -241,9 +249,9 @@ function gain(v) { S.apples += v; S.loopApples += v; S.totalApples += v; }
 
 const UPGRADES = [
   { id: 'bites', name: 'Bigger Bites', icon: 'up-bites', loop: 1, cost: () => tune.bites_cost, growth: () => tune.cost_growth, max: () => Infinity,
-    effect: () => `+${fmt(tune.bites_per_level * mult())} apples per tap` },
-  { id: 'juicy', name: 'Juicier Runs', icon: 'up-juicy', loop: 1, cost: () => tune.juicy_cost, growth: () => tune.cost_growth, max: () => Infinity,
-    effect: () => `Run harvest x${runMult().toFixed(1)} -> x${(runMult() + tune.juicy_per_level).toFixed(1)}` },
+    effect: () => { const nx = milestoneAt(milestonesHit()); return S.up.bites + 1 === nx ? `Next level: taps x${tune.milestone_mult}!` : `+${fmt(tune.bites_per_level * Math.pow(tune.milestone_mult, milestonesHit()) * mult())} per tap (x${tune.milestone_mult} at ${nx})`; } },
+  { id: 'juicy', name: 'Juicier Runs', icon: 'up-juicy', loop: 1, cost: () => tune.juicy_cost, growth: () => tune.juicy_growth, max: () => tune.juicy_max_level,
+    effect: () => `Run harvest x${fmtX(runMult())} -> x${fmtX(runMult() + tune.juicy_per_level)}` },
   { id: 'slow', name: 'Slow Start', icon: 'up-slow', loop: 2, cost: () => tune.slow_cost, growth: () => 2, max: () => tune.slow_max_level,
     effect: () => `Runs start ${tune.slow_per_level} cells/s slower` },
   { id: 'life', name: 'Extra Life', icon: 'up-life', loop: 2, cost: () => tune.life_cost, growth: () => tune.life_growth, max: () => tune.life_max_level,
@@ -284,7 +292,7 @@ function resetOrchardFx() {
 const BASKET = [70, 70];
 const TREE = { x: 152, y: 196, w: 416, h: 468 };
 function tapTree(x, y, auto = false) {
-  const v = tapValue(); gain(v); S.taps++;
+  const v = tapValue(); gain(v); S.pool += v; S.taps++;
   if (S.appetite < appetiteNeed()) {
     S.appetite++;
     if (S.appetite >= appetiteNeed() && !T.readyPinged) { T.readyPinged = true; sfx.ready(); buzz(30); }
@@ -319,6 +327,7 @@ function startRun() {
     ready: tune.ready_time, headAngle: angleOf('up'), chomp: 0, apples: 0, bites: 0, harvest: 0, lives: S.up.life,
     dead: 0, cause: '', parts: [], pops: [], rings: [], shake: 0, tier: null, revive: 0, t: 0, banner: null,
     apple: { x: hc, y: hr - 7, n: 2, eaten: [false, false, false, false], born: 0 } };
+  R.pool = runPool(); S.pool = 0; if (!S.firstRun) S.loopRuns++;
   S.appetite = 0; S.firstRun = false; T.readyPinged = false; S.runs++;
   swipes.clear(); scene = 'run'; sfx.ready(); events.push({ type: 'run' });
 }
@@ -417,14 +426,14 @@ function moveSnake() {
   if (qx >= 0 && qx < an && qy >= 0 && qy < an && !a.eaten[qy * an + qx]) {
     a.eaten[qy * an + qx] = true; R.bites++;
     const n = a.eaten.filter(Boolean).length;
-    const v = baseTap() * tune.bite_taps * runMult();
+    const v = biteValue();
     R.harvest += v; R.grow += 1; R.chomp = 0.2;
     runBurst(rcx(nx), rcy(ny), 12, [C.red, C.redDark, C.flesh, C.fleshEdge], 200);
     runPop(rcx(nx), rcy(ny) - 26, '+' + fmt(v), C.ink);
     sfx.bite(n); buzz(8); events.push({ type: 'bite', n });
     if (n === an * an) {
       R.apples++;
-      const bonus = baseTap() * tune.apple_taps * runMult() * (an > 2 ? 3 : 1);
+      const bonus = appleValue(an);
       R.harvest += bonus;
       const ax = R.bx + (a.x + an / 2) * CELL, ay = R.by + (a.y + an / 2) * CELL;
       runBurst(ax, ay, an > 2 ? 50 : 26, [C.red, C.flesh, C.pink, C.green, C.gold], an > 2 ? 400 : 300);
@@ -783,7 +792,7 @@ function drawCheckup() {
 function doCheckup() {
   const v = vitaminsNow();
   S.vitamins += v; S.loop++;
-  S.apples = 0; S.loopApples = 0; S.up = freshSave().up; S.helpers = freshSave().helpers; S.appetite = tune.appetite_taps;
+  S.apples = 0; S.loopApples = 0; S.up = freshSave().up; S.helpers = freshSave().helpers; S.appetite = tune.appetite_taps; S.pool = 0; S.loopRuns = 0;
   T.bursts = {}; T.disp = 0; T.frenzy = 0; T.readyPinged = true;
   sfx.checkup(); buzz(60); events.push({ type: 'checkup', loop: S.loop, vitamins: S.vitamins });
   scene = 'unlock'; T.overT = 0; save();

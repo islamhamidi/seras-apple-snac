@@ -10,11 +10,16 @@ window.CONFIG = {
   // ---- Tapping the tree
   tap_base: { value: 1, min: 1, max: 10, step: 1 },              // apples per tap before upgrades and vitamins
   bites_per_level: { value: 1, min: 1, max: 10, step: 1 },       // Bigger Bites: apples added per tap per level
+  milestone_first: { value: 10, min: 2, max: 100, step: 1 },     // Bigger Bites level of the first tap-power jump
+  milestone_step: { value: 2, min: 1.2, max: 5, step: 0.1 },   // each next jump is at this many times the last level
+  milestone_mult: { value: 2, min: 1, max: 5, step: 0.5 },       // tap power multiplier per jump
 
   // ---- Prices: each buy costs (growth) times the last
-  cost_growth: { value: 1.15, min: 1.02, max: 2, step: 0.01 },   // shared price growth for upgrades and helpers
+  cost_growth: { value: 1.14, min: 1.02, max: 2, step: 0.01 },   // shared price growth for upgrades and helpers
   bites_cost: { value: 10, min: 1, max: 1000, step: 1 },         // Bigger Bites first price
-  juicy_cost: { value: 60, min: 1, max: 5000, step: 5 },         // Juicier Runs first price
+  juicy_cost: { value: 150, min: 1, max: 5000, step: 5 },        // Juicier Runs first price
+  juicy_max_level: { value: 5, min: 1, max: 50, step: 1 },       // Juicier Runs levels at most
+  juicy_growth: { value: 1.6, min: 1.02, max: 3, step: 0.01 },   // Juicier Runs price growth
   slow_cost: { value: 400, min: 1, max: 50000, step: 10 },       // Slow Start first price (loop 2)
   life_cost: { value: 1500, min: 1, max: 100000, step: 50 },     // Extra Life first price (loop 2)
   life_growth: { value: 6, min: 1.5, max: 20, step: 0.5 },       // Extra Life price growth (it is strong)
@@ -42,7 +47,8 @@ window.CONFIG = {
 
   // ---- Appetite: taps (yours and helpers') fill it; full opens a Snack Run
   appetite_first: { value: 15, min: 1, max: 200, step: 1 },      // taps to fill it the very first time
-  appetite_taps: { value: 40, min: 1, max: 500, step: 1 },       // taps to fill it after that
+  appetite_taps: { value: 40, min: 1, max: 500, step: 1 },       // taps to fill it for the first run of a loop after that
+  appetite_growth: { value: 1.6, min: 1, max: 4, step: 0.05 },   // each run in a loop needs this many times the taps of the last
 
   // ---- Snack Run (the snake)
   run_cols: { value: 12, min: 8, max: 20, step: 1 },             // board width in cells (portrait)
@@ -55,9 +61,12 @@ window.CONFIG = {
   life_max_level: { value: 2, min: 1, max: 5, step: 1 },         // Extra Life levels at most (lives per run)
   start_length: { value: 4, min: 2, max: 10, step: 1 },          // segments Sera starts with
   ready_time: { value: 0.8, min: 0, max: 3, step: 0.1 },         // seconds before Sera moves
-  bite_taps: { value: 8, min: 1, max: 100, step: 1 },            // one bite is worth this many taps
-  apple_taps: { value: 16, min: 0, max: 200, step: 1 },          // finishing an apple adds this many taps' worth
-  juicy_per_level: { value: 0.5, min: 0.1, max: 3, step: 0.1 },  // Juicier Runs: run harvest multiplier added per level
+  // A run multiplies the pool: apples the tree gave (taps, helpers) since the last run
+  bite_share: { value: 0.015, min: 0, max: 0.5, step: 0.005 },   // each bite pays this share of the pool
+  apple_share: { value: 0.035, min: 0, max: 1, step: 0.005 },     // finishing an apple adds this share of the pool
+  big_apple_mult: { value: 3, min: 1, max: 10, step: 0.5 },      // finishing a big apple pays this many times more
+  run_floor_taps: { value: 60, min: 0, max: 1000, step: 5 },     // the pool is never smaller than this many taps' worth
+  juicy_per_level: { value: 0.25, min: 0.05, max: 3, step: 0.05 }, // Juicier Runs: run harvest multiplier added per level
   big_apple_size: { value: 3, min: 2, max: 4, step: 1 },         // the 10th and 20th apples are this many cells across
   no_corner_until: { value: 5, min: 0, max: 50, step: 1 },       // apples eaten up to which no apple lands in a corner
   corner_margin: { value: 3, min: 1, max: 6, step: 1 },          // cells from two walls that count as a corner
@@ -71,10 +80,10 @@ window.CONFIG = {
   award_gold_at: { value: 20, min: 1, max: 50, step: 1 },        // apples in one run for Gold Tier Gamer: Doctor Chaser
 
   // ---- Carus's check-up (the reset) and the loops
-  loop_goal: { value: 10000, min: 100, max: 1e7, step: 100 },    // apples earned in loop 1 to open the check-up
-  loop_goal_mult: { value: 10, min: 2, max: 100, step: 1 },      // each loop's goal is this many times the last
-  vitamin_div: { value: 250, min: 10, max: 100000, step: 10 },   // vitamins gained = floor(sqrt(apples this loop / this))
-  vitamin_bonus: { value: 0.5, min: 0.05, max: 5, step: 0.05 },  // each vitamin adds this to the multiplier on everything
+  loop_goal: { value: 4000000, min: 100, max: 1e8, step: 100 },  // apples earned in loop 1 to open the check-up
+  loop_goal_mult: { value: 12, min: 2, max: 100, step: 1 },      // each loop's goal is this many times the last
+  vitamin_div: { value: 40000, min: 10, max: 1e7, step: 10 },   // vitamins gained = floor(sqrt(apples this loop / this))
+  vitamin_bonus: { value: 0.2, min: 0.05, max: 5, step: 0.05 },  // each vitamin adds this to the multiplier on everything
   loops: { value: 3, min: 1, max: 10, step: 1 },                 // loops with content; after these, "More coming soon"
 
   // ---- Coming back
