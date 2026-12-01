@@ -1,16 +1,20 @@
 <!doctype html>
 <!-- PROTOTYPE - NOT FOR PRODUCTION -->
-<!-- Question: Is eating an apple bite by bite more satisfying than the old one-gulp snake? -->
-<!-- Date: 2026-11-26 -->
+<!-- Question: Does a snake-run harvest plus a tap-and-upgrade orchard keep people coming back at home? -->
+<!-- Date: 2026-12-01 -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
-<title>Sera's Apple Snack</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#cfe0b1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Sera's Orchard</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #f3e9d2; overflow: hidden; touch-action: none; }
+  html, body { margin: 0; height: 100%; background: #cfe0b1; overflow: hidden; touch-action: none;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
   body { font-variant-numeric: tabular-nums; }
-  canvas { display: block; margin: 0 auto; }
+  canvas { display: block; margin: 0 auto; touch-action: none; }
 </style>
 </head>
 <body>
@@ -19,19 +23,18 @@
 <script src="assets/art.js"></script>
 <script>
 'use strict';
-// Sera's Apple Snack: a grid snake that eats a big 2x2 apple one quarter at a time.
+// Sera's Orchard: tap the tree, run the snake for a harvest, buy upgrades and helper bursts,
+// and take Carus's check-up for vitamins. Portrait, phone first.
 
 // ---- Built to be checked ----------------------------------------------------------------
 const params = new URLSearchParams(location.search);
-const tune = new Proxy({}, { get: (_, k) => CONFIG[k].value }); // live: tune.speed is CONFIG.speed.value
-const STEP = 1 / 60;            // simulation step in seconds; motion is per second, never per frame
-const W = 1280, H = 720;        // logical size
-const PIXEL = false;
+const tune = new Proxy({}, { get: (_, k) => CONFIG[k].value });
+const STEP = 1 / 60;
+const W = 720, H = 1280;        // logical size, portrait
 const FONT = '"Trebuchet MS", "Segoe UI", system-ui, sans-serif';
-const TITLE = 'Sera\'s Apple Snack';
-const CONTROLS = ['Arrows or WASD: steer Sera', 'Swipe on a phone', 'P: pause   M: mute'];
-const clock = window.GAME_CLOCK || { now: () => performance.now() / 1000 }; // a check may inject one
-const CHEAP = params.get('render') === 'cheap';
+const TITLE = 'Sera\'s Orchard';
+const clock = window.GAME_CLOCK || { now: () => performance.now() / 1000 };
+const CHECKED = !!window.GAME_CLOCK || params.get('test') === '1'; // a check is driving: no dialogs, no saves read or written
 let seed;
 function rng() { // mulberry32; every gameplay random call reads this, never Math.random
   seed = (seed + 0x6D2B79F5) | 0;
@@ -39,97 +42,105 @@ function rng() { // mulberry32; every gameplay random call reads this, never Mat
   t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 }
-let fxSeed = 7; // cosmetic randomness (crumbs), kept apart so it never shifts gameplay
+let fxSeed = 7; // cosmetic randomness, kept apart from gameplay
 function fxr() { fxSeed = (fxSeed * 16807) % 2147483647; return fxSeed / 2147483647; }
 const events = [];
 
-// ---- Palette (from Sera's and the apple's pictures) ---------------------------------------
+// ---- Palette ------------------------------------------------------------------------------
 const C = {
-  ink: '#5a3527', green: '#9db57f', greenLight: '#b8cd98', greenDark: '#86a068',
-  cream: '#f4e6b8', pink: '#de8bb5', pinkDark: '#c0679a', red: '#b9524c', redDark: '#8f3a36',
-  bg: '#f3e9d2', tileA: '#f8f2de', tileB: '#e6efd2', flesh: '#f6e7b9', fleshEdge: '#e9cf8e',
+  ink: '#5a3527', soft: '#7a5546', green: '#9db57f', greenLight: '#b8cd98', greenDark: '#86a068',
+  cream: '#f4e6b8', paper: '#fffaf0', pink: '#de8bb5', pinkDark: '#c0679a', red: '#b9524c', redDark: '#8f3a36',
+  gold: '#f3c64d', goldDark: '#c8901e', flesh: '#f6e7b9', fleshEdge: '#e9cf8e', grey: '#cfc6b4',
 };
 
 // ---- Screen ---------------------------------------------------------------------------
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
+let VIEW = { s: 1, left: 0, top: 0 };
 function fit() {
-  const k = Math.min(innerWidth / W, innerHeight / H);
-  const s = k, r = s * (devicePixelRatio || 1);
+  const k = Math.min(innerWidth / W, innerHeight / H), r = k * (devicePixelRatio || 1);
   canvas.width = Math.round(W * r); canvas.height = Math.round(H * r);
-  canvas.style.width = Math.round(W * s) + 'px'; canvas.style.height = Math.round(H * s) + 'px';
-  canvas.style.marginTop = Math.max(0, Math.floor((innerHeight - H * s) / 2)) + 'px';
+  canvas.style.width = Math.round(W * k) + 'px'; canvas.style.height = Math.round(H * k) + 'px';
+  canvas.style.marginTop = Math.max(0, Math.floor((innerHeight - H * k) / 2)) + 'px';
   ctx.setTransform(r, 0, 0, r, 0, 0); ctx.imageSmoothingEnabled = true;
+  VIEW.s = k;
 }
 addEventListener('resize', fit); fit();
+function toLogical(e) { const b = canvas.getBoundingClientRect(); return [(e.clientX - b.left) / VIEW.s, (e.clientY - b.top) / VIEW.s]; }
 function clear(c) { ctx.fillStyle = c; ctx.fillRect(0, 0, W, H); }
 function text(s, x, y, size, c, align = 'center', weight = 'bold', outline = null) {
   ctx.font = `${weight} ${size}px ${FONT}`; ctx.textAlign = align; ctx.textBaseline = 'middle';
   if (outline) { ctx.lineWidth = Math.max(4, size / 6); ctx.strokeStyle = outline; ctx.lineJoin = 'round'; ctx.strokeText(s, x, y); }
   ctx.fillStyle = c; ctx.fillText(s, x, y);
 }
+function fitText(s, x, y, size, maxW, c, align = 'center', weight = 'bold', outline = null) { // shrinks to fit maxW
+  ctx.font = `${weight} ${size}px ${FONT}`;
+  while (size > 12 && ctx.measureText(s).width > maxW) { size -= 1; ctx.font = `${weight} ${size}px ${FONT}`; }
+  text(s, x, y, size, c, align, weight, outline);
+}
 function roundRect(x, y, w, h, r) {
   ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r);
   ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
 }
-
-// ---- Art: the person's own pictures ------------------------------------------------------
-const IMG = {};
-let imagesLeft = 0;
-for (const [k, src] of [['top', 'assets/sera-top.png'], ['face', 'assets/sera-face.png'], ['apple', 'assets/apple.png'],
-  ['water', 'assets/carus-water.webp'], ['chase', 'assets/sera-chase.webp'],
-  ['xray', 'assets/scene-xray.jpg'], ['heart', 'assets/scene-heart.jpg'],
-  ['silver', 'assets/token-silver.png'], ['gold', 'assets/token-gold.png']]) {
-  const im = new Image(); imagesLeft++;
-  im.onload = () => { imagesLeft--; appleCache.clear(); };
-  im.onerror = () => { imagesLeft--; };
-  im.src = (window.ART && window.ART[k]) || src; IMG[k] = im;
+function panel(x, y, w, h, r, fill, stroke = C.ink, lw = 3, shadow = true) {
+  if (shadow) { ctx.fillStyle = 'rgba(90,53,39,0.18)'; roundRect(x + 3, y + 5, w, h, r); ctx.fill(); }
+  ctx.fillStyle = fill; roundRect(x, y, w, h, r); ctx.fill();
+  if (stroke) { ctx.lineWidth = lw; ctx.strokeStyle = stroke; ctx.stroke(); }
 }
+
+// ---- Art: the person's pictures, embedded in assets/art.js ---------------------------------
+const IMG = {};
+for (const k in (window.ART || {})) { const im = new Image(); im.onload = () => appleCache.clear(); im.src = window.ART[k]; IMG[k] = im; }
 const ready = im => im && im.complete && im.naturalWidth > 0;
-// Sera's head inside sera-top.png (facing left): crop box and the head's centre within it.
-const HEAD = { sx: 38, sy: 286, sw: 226, sh: 192, cx: 128, cy: 97, h: 178 };
+function pic(k, x, y, w, h) { if (ready(IMG[k])) ctx.drawImage(IMG[k], x, y, w, h); }
+function picC(k, cx, cy, w, h, rot = 0) { if (!ready(IMG[k])) return; ctx.save(); ctx.translate(cx, cy); ctx.rotate(rot); ctx.drawImage(IMG[k], -w / 2, -h / 2, w, h); ctx.restore(); }
 
-// ---- Board ----------------------------------------------------------------------------
-const COLS = 26, ROWS = 14, CELL = 40;
-const BX = (W - COLS * CELL) / 2, BY = 112;
-const cx = c => BX + (c + 0.5) * CELL, cy = r => BY + (r + 0.5) * CELL;
-const DIRS = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
-const KEYMAP = { ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right' };
-const angleOf = d => Math.atan2(DIRS[d][1], DIRS[d][0]);
+// ---- Numbers ------------------------------------------------------------------------------
+const UNITS = ['K', 'M', 'B', 'T', 'Qa', 'Qi', 'Sx', 'Sp', 'Oc'];
+const fmtX = m => (m < 10 ? m.toFixed(1).replace(/\.0$/, '') : fmt(m)); // a multiplier: x1.5, x12, x1.2K
+function fmt(n) {
+  n = Math.floor(n + 1e-6);
+  if (n < 1000) return String(n);
+  let i = -1; while (n >= 1000 && i < UNITS.length - 1) { n /= 1000; i++; }
+  return (n < 10 ? n.toFixed(2) : n < 100 ? n.toFixed(1) : Math.floor(n)) + UNITS[i];
+}
 
-// ---- Input: keys by position (event.code), OS key repeat ignored ------------------------
-const down = new Set(), hit = new Set();
-const pressed = code => hit.has(code);
-addEventListener('keydown', e => {
-  startAudio();
-  if (!e.repeat) { down.add(e.code); hit.add(e.code); }
-  if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
-});
-addEventListener('keyup', e => down.delete(e.code));
-addEventListener('blur', () => { down.clear(); if (scene === 'play') scene = 'pause'; });
-// Touch: a swipe steers, a tap acts like Space.
-let swipe = null;
-addEventListener('pointerdown', e => { startAudio(); swipe = { x: e.clientX, y: e.clientY }; });
-addEventListener('pointerup', e => {
-  if (!swipe) return;
-  const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y; swipe = null;
-  if (Math.hypot(dx, dy) < 24) { hit.add('Space'); return; }
-  hit.add(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'ArrowRight' : 'ArrowLeft') : (dy > 0 ? 'ArrowDown' : 'ArrowUp'));
-});
+// ---- Save, kept on the phone --------------------------------------------------------------
+const SAVE_KEY = 'seras-orchard-save-v1';
+function freshSave() {
+  return { apples: 0, loopApples: 0, totalApples: 0, vitamins: 0, loop: 1,
+    up: { bites: 0, juicy: 0, slow: 0, life: 0, help: 0 }, helpers: { snacklet: 0, carus: 0, cart: 0 },
+    appetite: 0, firstRun: true, taps: 0, runs: 0, bestRun: 0, name: '', lastSeen: Date.now(), seenLoop: 1 };
+}
+let S = freshSave();
+if (!CHECKED && params.get('reset') !== '1') {
+  try {
+    const d = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
+    if (d) { S = Object.assign(freshSave(), d); S.up = Object.assign(freshSave().up, d.up); S.helpers = Object.assign(freshSave().helpers, d.helpers); }
+  } catch (e) { /* a broken save starts fresh */ }
+}
+function save() {
+  if (CHECKED) return;
+  S.lastSeen = Date.now();
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) { /* private mode */ }
+}
+addEventListener('pagehide', save);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { save(); if (scene === 'run') scene = 'pause'; } });
 
-// ---- Audio: started on first input, mute on M --------------------------------------------
+// ---- Audio and buzz -----------------------------------------------------------------------
 let audio = null, muted = false;
 function startAudio() {
   if (!audio) {
-    const ac = window.GAME_AUDIO || new (window.AudioContext || window.webkitAudioContext)();
-    const out = ac.createGain(); out.gain.value = muted ? 0 : tune.volume;
-    out.connect(ac.destination); audio = { ac, out };
+    try {
+      const ac = window.GAME_AUDIO || new (window.AudioContext || window.webkitAudioContext)();
+      const out = ac.createGain(); out.gain.value = muted ? 0 : tune.volume; out.connect(ac.destination); audio = { ac, out };
+    } catch (e) { return; }
   }
   if (audio.ac.state === 'suspended') audio.ac.resume();
 }
 function setMuted(m) { muted = m; if (audio) audio.out.gain.value = m ? 0 : tune.volume; }
 addEventListener('tune', () => setMuted(muted));
-function tone(freq, dur, type = 'square', vol = 0.3, slide = 0, delay = 0) {
+function tone(freq, dur, type = 'triangle', vol = 0.2, slide = 0, delay = 0) {
   if (!audio || muted) return;
   const t = audio.ac.currentTime + delay, o = audio.ac.createOscillator(), g = audio.ac.createGain();
   o.type = type; o.frequency.setValueAtTime(freq, t);
@@ -137,254 +148,302 @@ function tone(freq, dur, type = 'square', vol = 0.3, slide = 0, delay = 0) {
   g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
   o.connect(g).connect(audio.out); o.start(t); o.stop(t + dur);
 }
-function crunch(pitch = 1) { // a short filtered noise burst: an apple bite
+function crunch(pitch = 1) {
   if (!audio || muted) return;
-  const ac = audio.ac, n = Math.floor(ac.sampleRate * 0.09), buf = ac.createBuffer(1, n, ac.sampleRate), d = buf.getChannelData(0);
+  const ac = audio.ac, n = Math.floor(ac.sampleRate * 0.08), buf = ac.createBuffer(1, n, ac.sampleRate), d = buf.getChannelData(0);
   for (let i = 0; i < n; i++) d[i] = (fxr() * 2 - 1) * Math.pow(1 - i / n, 2) * (i % 7 < 3 ? 1 : 0.4);
   const src = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
-  src.buffer = buf; f.type = 'bandpass'; f.frequency.value = 2400 * pitch; f.Q.value = 0.9; g.gain.value = 0.9;
+  src.buffer = buf; f.type = 'bandpass'; f.frequency.value = 2400 * pitch; f.Q.value = 0.9; g.gain.value = 0.8;
   src.connect(f).connect(g).connect(audio.out); src.start();
-  tone(520 * pitch, 0.06, 'triangle', 0.12, -200);
 }
+let lastTapSound = 0;
 const sfx = {
-  bite(n) { crunch(1 + n * 0.12); },
-  finish() { [660, 830, 990, 1320].forEach((f, i) => tone(f, 0.14, 'triangle', 0.18, 0, i * 0.07)); },
-  crash() { tone(300, 0.45, 'sawtooth', 0.2, -220); tone(150, 0.5, 'square', 0.12, -90, 0.05); },
-  start() { tone(520, 0.08, 'triangle', 0.15); tone(780, 0.12, 'triangle', 0.15, 0, 0.08); },
-  chase() { // a scampering run: quick hops up and down
-    [523, 659, 587, 740, 659, 784, 698, 880].forEach((f, i) => tone(f, 0.09, 'square', 0.08, 0, 0.25 + i * 0.1));
-  },
-  award() { [784, 988, 1175, 1568, 1319, 1568].forEach((f, i) => tone(f, 0.22, 'triangle', 0.16, 0, i * 0.09)); },
-  water() { [880, 740, 988].forEach((f, i) => tone(f, 0.18, 'sine', 0.12, 0, 0.1 + i * 0.12)); },
+  tap() { const t = clock.now(); if (t - lastTapSound < 0.045) return; lastTapSound = t; tone(620 + fxr() * 320, 0.07, 'triangle', 0.13, 180); },
+  buy() { tone(784, 0.1, 'triangle', 0.18); tone(1175, 0.16, 'triangle', 0.16, 0, 0.07); },
+  no() { tone(220, 0.12, 'square', 0.08, -40); },
+  bite(n) { crunch(1 + n * 0.1); },
+  apple() { [660, 830, 990, 1320].forEach((f, i) => tone(f, 0.12, 'triangle', 0.15, 0, i * 0.06)); },
+  crash() { tone(300, 0.4, 'sawtooth', 0.18, -220); },
+  water() { [880, 740, 988].forEach((f, i) => tone(f, 0.16, 'sine', 0.12, 0, i * 0.1)); },
+  golden() { [988, 1319, 1568, 1976].forEach((f, i) => tone(f, 0.14, 'sine', 0.15, 0, i * 0.05)); },
+  helper() { [523, 659, 784].forEach((f, i) => tone(f, 0.1, 'square', 0.08, 0, i * 0.06)); },
+  ready() { tone(660, 0.1, 'triangle', 0.14); tone(990, 0.18, 'triangle', 0.14, 0, 0.1); },
+  award() { [784, 988, 1175, 1568, 1319, 1568].forEach((f, i) => tone(f, 0.2, 'triangle', 0.15, 0, i * 0.08)); },
+  checkup() { [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, 0.25, 'triangle', 0.16, 0, i * 0.1)); },
 };
-const JOKE = 'I guess an apple a day does keep the doctor away!';
+let touched = false; // phones allow a buzz only after a real touch
+function buzz(ms) { if (!touched) return; try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) { /* no buzz */ } }
 
-// ---- Best score, kept between visits ------------------------------------------------------
-const BEST_KEY = 'seras-apple-snack-best';
-let best = 0;
-try { best = Number(localStorage.getItem(BEST_KEY)) || 0; } catch (e) { /* private mode */ }
-function saveBest() { try { localStorage.setItem(BEST_KEY, String(best)); } catch (e) { /* ignore */ } }
-
-// ---- The game state -------------------------------------------------------------------
-let scene, state;
-function reset() {
-  seed = Number(params.get('seed')) || CONFIG.seed;
-  const len = tune.start_length, hr = 7, hc = 8;
-  const body = []; for (let i = 0; i < len; i++) body.push([hc - i, hr]);
-  state = {
-    t: 0, score: 0, gained: '', apples: 0, bites: 0,
-    body, prev: body.map(p => p.slice()), dir: 'right', queue: [], grow: 0,
-    moveT: 0, ready: tune.ready_time, headAngle: 0, chomp: 0,
-    apple: { x: 13, y: 6, eaten: [false, false, false, false], born: 0 }, // first apple straight ahead
-    parts: [], pops: [], rings: [], dead: 0, cause: '', shake: 0, newBest: false, overT: 0,
-    scene: null, sceneQueue: [], tier: null, claim: null, lives: 0, livesEarned: false, chase: 0, chaseT: 0, // the cut-in after a finished apple: Sera chases Carus off the screen
-  };
+// ---- Input --------------------------------------------------------------------------------
+// Keys by position (event.code). Touch and mouse through pointer events: the tree and the golden
+// apple answer on finger-down (instant), buttons on finger-up over the same button, and in a run a
+// swipe turns Sera the moment the finger has moved swipe_px, chaining turns without lifting.
+const down = new Set(), hit = new Set();
+const pressed = code => hit.has(code);
+addEventListener('keydown', e => {
+  startAudio();
+  if (!e.repeat) { down.add(e.code); hit.add(e.code); }
+  if (e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'Tab') e.preventDefault();
+});
+addEventListener('keyup', e => down.delete(e.code));
+addEventListener('blur', () => down.clear());
+let BTN = [];            // buttons drawn this frame: {id, x, y, w, h, fn}
+let pressBtn = null;     // the button a finger went down on
+const swipes = new Map(); // pointerId -> {x, y, last}
+function button(id, x, y, w, h, fn) { BTN.push({ id, x, y, w, h, fn }); }
+function btnAt(x, y) { for (let i = BTN.length - 1; i >= 0; i--) { const b = BTN[i]; if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return b; } return null; }
+canvas.addEventListener('pointerdown', e => {
+  e.preventDefault(); startAudio(); touched = true;
+  const [x, y] = toLogical(e);
+  if (scene === 'run') { swipes.set(e.pointerId, { x: e.clientX, y: e.clientY, last: null }); const b = btnAt(x, y); if (b) pressBtn = b.id; return; }
+  if (scenes[scene].down && scenes[scene].down(x, y)) return; // the tree, the golden apple
+  const b = btnAt(x, y); pressBtn = b ? b.id : null;
+});
+canvas.addEventListener('pointermove', e => {
+  if (scene !== 'run') return;
+  const sw = swipes.get(e.pointerId); if (!sw) return;
+  e.preventDefault();
+  const dx = e.clientX - sw.x, dy = e.clientY - sw.y, th = tune.swipe_px;
+  if (Math.max(Math.abs(dx), Math.abs(dy)) < th) return;
+  const d = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up');
+  if (d !== sw.last) { queueTurn(d); sw.last = d; }
+  sw.x = e.clientX; sw.y = e.clientY; // measure the next turn from here: one slide can carry several
+});
+function endPointer(e) {
+  startAudio(); // iPhones count finger-up as the gesture that may start sound
+  const [x, y] = toLogical(e);
+  swipes.delete(e.pointerId);
+  const b = btnAt(x, y);
+  if (b && pressBtn === b.id) b.fn();
+  pressBtn = null;
 }
-const speed = () => Math.min(tune.max_speed, tune.start_speed + tune.speed_per_apple * state.apples);
+canvas.addEventListener('pointerup', endPointer);
+canvas.addEventListener('pointercancel', e => { swipes.delete(e.pointerId); pressBtn = null; });
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+document.addEventListener('gesturestart', e => e.preventDefault());
 
-function occupied(x, y) { return state.body.some(p => p[0] === x && p[1] === y); }
-// n is the apple's size in cells (2 normally; the milestone apples are bigger).
-function spawnApple(n = 2) {
-  const spots = [], [hx, hy] = state.body[0];
-  for (let y = 0; y <= ROWS - n; y++) for (let x = 0; x <= COLS - n; x++) {
-    let free = true;
-    for (let j = 0; j < n && free; j++) for (let i = 0; i < n && free; i++) if (occupied(x + i, y + j)) free = false;
-    if (!free) continue;
-    if (Math.abs(hx - x - (n - 1) / 2) + Math.abs(hy - y - (n - 1) / 2) < n + 1) continue; // never right under Sera's nose
-    spots.push([x, y]);
-  }
-  // early on (0 to no_corner_until apples eaten) never in a corner: near two walls at once
-  if (state.apples <= tune.no_corner_until) {
-    const m = tune.corner_margin;
-    const away = spots.filter(([x, y]) => !((x < m || x + n > COLS - m) && (y < m || y + n > ROWS - m)));
-    if (away.length) spots.splice(0, spots.length, ...away);
-  }
-  if (!spots.length) return n > 2 ? spawnApple(2) : false; // no room for a big one: a normal apple instead
-  const [x, y] = spots[Math.floor(rng() * spots.length)];
-  state.apple = { x, y, n, eaten: new Array(n * n).fill(false), born: state.t };
-  if (n > 2) pop(BX + (x + n / 2) * CELL, BY + y * CELL - 10, 'A big apple!', C.redDark, 28);
+// ---- The economy --------------------------------------------------------------------------
+const mult = () => 1 + S.vitamins * tune.vitamin_bonus;
+const baseTap = () => (tune.tap_base + S.up.bites * tune.bites_per_level) * mult();
+const tapValue = () => baseTap() * (T.frenzy > 0 ? tune.frenzy_mult : 1);
+const runMult = () => 1 + S.up.juicy * tune.juicy_per_level;
+const appetiteNeed = () => (S.firstRun ? tune.appetite_first : tune.appetite_taps);
+const loopGoal = (l = S.loop) => tune.loop_goal * Math.pow(tune.loop_goal_mult, l - 1);
+const vitaminsNow = () => Math.floor(Math.sqrt(S.loopApples / tune.vitamin_div));
+const checkupReady = () => S.loopApples >= loopGoal();
+function gain(v) { S.apples += v; S.loopApples += v; S.totalApples += v; }
+
+const UPGRADES = [
+  { id: 'bites', name: 'Bigger Bites', icon: 'up-bites', loop: 1, cost: () => tune.bites_cost, growth: () => tune.cost_growth, max: () => Infinity,
+    effect: () => `+${fmt(tune.bites_per_level * mult())} apples per tap` },
+  { id: 'juicy', name: 'Juicier Runs', icon: 'up-juicy', loop: 1, cost: () => tune.juicy_cost, growth: () => tune.cost_growth, max: () => Infinity,
+    effect: () => `Run harvest x${runMult().toFixed(1)} -> x${(runMult() + tune.juicy_per_level).toFixed(1)}` },
+  { id: 'slow', name: 'Slow Start', icon: 'up-slow', loop: 2, cost: () => tune.slow_cost, growth: () => 2, max: () => tune.slow_max_level,
+    effect: () => `Runs start ${tune.slow_per_level} cells/s slower` },
+  { id: 'life', name: 'Extra Life', icon: 'up-life', loop: 2, cost: () => tune.life_cost, growth: () => tune.life_growth, max: () => tune.life_max_level,
+    effect: () => `+1 life in every run (${S.up.life} now)` },
+  { id: 'help', name: 'Longer Help', icon: 'snacklet', loop: 3, cost: () => tune.help_cost, growth: () => 2.2, max: () => 5,
+    effect: () => `Every helper bursts +${tune.help_per_level}s longer` },
+];
+const HELPERS = [
+  { id: 'snacklet', name: 'Snacklet', icon: 'snacklet', loop: 1, cost: () => tune.snacklet_cost, rate: () => tune.snacklet_rate, time: () => tune.snacklet_time },
+  { id: 'carus', name: 'Carus', icon: 'carus-basket', loop: 2, cost: () => tune.carus_cost, rate: () => tune.carus_rate, time: () => tune.carus_time },
+  { id: 'cart', name: 'Apple Cart', icon: 'apple-cart', loop: 3, cost: () => tune.cart_cost, rate: () => tune.cart_rate, time: () => tune.cart_time },
+];
+const upPrice = u => Math.ceil(u.cost() * Math.pow(u.growth(), S.up[u.id]));
+const helpPrice = h => Math.ceil(h.cost() * Math.pow(tune.cost_growth, S.helpers[h.id]));
+const helpTime = h => h.time() + S.up.help * tune.help_per_level;
+function buyUpgrade(u) {
+  if (u.loop > S.loop || S.up[u.id] >= u.max()) return false;
+  const p = upPrice(u); if (S.apples < p) { sfx.no(); return false; }
+  S.apples -= p; S.up[u.id]++; T.disp = Math.min(T.disp, S.apples);
+  sfx.buy(); buzz(15); T.flash[u.id] = 0.35; events.push({ type: 'buy', id: u.id, level: S.up[u.id] });
+  return true;
+}
+function buyHelper(h) {
+  if (h.loop > S.loop || T.bursts[h.id]) return false;
+  const p = helpPrice(h); if (S.apples < p) { sfx.no(); return false; }
+  S.apples -= p; S.helpers[h.id]++; T.disp = Math.min(T.disp, S.apples);
+  T.bursts[h.id] = { left: helpTime(h), total: helpTime(h), acc: 0 };
+  sfx.helper(); buzz(20); T.flash[h.id] = 0.35; events.push({ type: 'helper', id: h.id });
   return true;
 }
 
-function burst(x, y, n, colors, spd = 220) {
+// ---- Orchard state (not saved) --------------------------------------------------------------
+let T;
+function resetOrchardFx() {
+  T = { t: 0, disp: S.apples, parts: [], pops: [], fly: [], shake: 0, squash: 0, bursts: {}, flash: {}, tab: 'up',
+    golden: null, goldenIn: tune.golden_first, frenzy: 0, basketWobble: 0, readyPinged: false, toast: null, checkupPinged: false };
+}
+const BASKET = [70, 70];
+const TREE = { x: 152, y: 196, w: 416, h: 468 };
+function tapTree(x, y, auto = false) {
+  const v = tapValue(); gain(v); S.taps++;
+  if (S.appetite < appetiteNeed()) {
+    S.appetite++;
+    if (S.appetite >= appetiteNeed() && !T.readyPinged) { T.readyPinged = true; sfx.ready(); buzz(30); }
+  }
+  T.shake = 0.09; T.squash = 0.12;
+  if (!auto || fxr() < 0.5) T.fly.push({ sx: x, sy: y, x, y, t: 0, dur: 0.45 + fxr() * 0.2, k: fxr() });
+  if (!auto || fxr() < 0.35) T.pops.push({ x: x + (fxr() - 0.5) * 30, y: y - 20, s: '+' + fmt(v), life: 0.7, c: T.frenzy > 0 ? C.goldDark : C.ink, size: T.frenzy > 0 ? 34 : 28 });
+  if (!auto) { sfx.tap(); for (let i = 0; i < 4; i++) leaf(x, y); }
+  events.push({ type: 'tap', auto });
+}
+function leaf(x, y) {
+  const a = fxr() * Math.PI * 2, v = 120 + fxr() * 160;
+  T.parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 120, life: 0.5 + fxr() * 0.3, r: 4 + fxr() * 4, c: fxr() < 0.6 ? C.green : C.pink, rot: fxr() * 6 });
+}
+function canopyPoint() { // somewhere in the tree's leaves
+  const a = fxr() * Math.PI * 2, r = Math.sqrt(fxr());
+  return [TREE.x + TREE.w / 2 + Math.cos(a) * r * 170, TREE.y + 190 + Math.sin(a) * r * 130];
+}
+
+// ---- The run (the snake) ----------------------------------------------------------------------
+const CELL = 56;
+const DIRS = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
+const KEYMAP = { ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right' };
+const angleOf = d => Math.atan2(DIRS[d][1], DIRS[d][0]);
+let R = null;
+function startRun() {
+  const cols = tune.run_cols, rows = tune.run_rows;
+  const bx = (W - cols * CELL) / 2, by = 150;
+  const hc = Math.floor(cols / 2) - 1, hr = rows - 5;
+  const body = []; for (let i = 0; i < tune.start_length; i++) body.push([hc, hr + i]);
+  R = { cols, rows, bx, by, body, prev: body.map(p => p.slice()), dir: 'up', queue: [], grow: 0, moveT: 0,
+    ready: tune.ready_time, headAngle: angleOf('up'), chomp: 0, apples: 0, bites: 0, harvest: 0, lives: S.up.life,
+    dead: 0, cause: '', parts: [], pops: [], rings: [], shake: 0, tier: null, revive: 0, t: 0, banner: null,
+    apple: { x: hc, y: hr - 7, n: 2, eaten: [false, false, false, false], born: 0 } };
+  S.appetite = 0; S.firstRun = false; T.readyPinged = false; S.runs++;
+  swipes.clear(); scene = 'run'; sfx.ready(); events.push({ type: 'run' });
+}
+const runSpeed = () => Math.min(tune.max_speed, Math.max(2, tune.start_speed - S.up.slow * tune.slow_per_level) + tune.speed_per_apple * R.apples);
+const rcx = c => R.bx + (c + 0.5) * CELL, rcy = r => R.by + (r + 0.5) * CELL;
+function queueTurn(d) {
+  if (!R || R.dead) return;
+  const last = R.queue.length ? R.queue[R.queue.length - 1] : R.dir;
+  const [lx, ly] = DIRS[last], [nx, ny] = DIRS[d];
+  if (d === last || (lx === -nx && ly === -ny) || R.queue.length >= 2) return;
+  R.queue.push(d);
+}
+function occupied(x, y) { return R.body.some(p => p[0] === x && p[1] === y); }
+function spawnApple(n = 2) {
+  const spots = [], [hx, hy] = R.body[0];
+  for (let y = 0; y <= R.rows - n; y++) for (let x = 0; x <= R.cols - n; x++) {
+    let free = true;
+    for (let j = 0; j < n && free; j++) for (let i = 0; i < n && free; i++) if (occupied(x + i, y + j)) free = false;
+    if (!free) continue;
+    if (Math.abs(hx - x - (n - 1) / 2) + Math.abs(hy - y - (n - 1) / 2) < n + 1) continue;
+    spots.push([x, y]);
+  }
+  if (R.apples <= tune.no_corner_until) { // early apples never in a corner (near two walls at once)
+    const m = tune.corner_margin;
+    const away = spots.filter(([x, y]) => !((x < m || x + n > R.cols - m) && (y < m || y + n > R.rows - m)));
+    if (away.length) spots.splice(0, spots.length, ...away);
+  }
+  if (!spots.length) return n > 2 ? spawnApple(2) : false;
+  const [x, y] = spots[Math.floor(rng() * spots.length)];
+  R.apple = { x, y, n, eaten: new Array(n * n).fill(false), born: R.t };
+  if (n > 2) runPop(R.bx + (x + n / 2) * CELL, R.by + y * CELL - 10, 'A big apple!', C.redDark, 30);
+  return true;
+}
+function runPop(x, y, s, c, size = 28) { R.pops.push({ x, y, s, c, size, life: 0.9 }); }
+function runBurst(x, y, n, colors, spd = 220) {
   for (let i = 0; i < n; i++) {
     const a = fxr() * Math.PI * 2, v = spd * (0.4 + fxr() * 0.8);
-    state.parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 80, life: 0.5 + fxr() * 0.4, max: 0.9,
-      r: 3 + fxr() * 4, c: colors[Math.floor(fxr() * colors.length)], rot: fxr() * 6 });
+    R.parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 80, life: 0.5 + fxr() * 0.4, r: 3 + fxr() * 4, c: colors[Math.floor(fxr() * colors.length)], rot: fxr() * 6 });
   }
 }
-function pop(x, y, s, c, size = 26) { state.pops.push({ x, y, s, c, size, life: 0.9 }); }
-
 function moveSnake() {
-  // take the next queued turn that is not a reversal
-  while (state.queue.length) {
-    const d = state.queue.shift();
-    const [ox, oy] = DIRS[state.dir], [nx, ny] = DIRS[d];
-    if (d !== state.dir && !(ox === -nx && oy === -ny)) { state.dir = d; break; }
+  while (R.queue.length) {
+    const d = R.queue.shift(), [ox, oy] = DIRS[R.dir], [nx, ny] = DIRS[d];
+    if (d !== R.dir && !(ox === -nx && oy === -ny)) { R.dir = d; break; }
   }
-  const [dx, dy] = DIRS[state.dir], [hx, hy] = state.body[0];
-  const nx = hx + dx, ny = hy + dy;
-  if (nx < 0 || ny < 0 || nx >= COLS || ny >= ROWS) return crash('the garden wall');
-  const tailMoves = state.grow === 0;
-  const hitsSelf = state.body.some((p, i) => p[0] === nx && p[1] === ny && !(tailMoves && i === state.body.length - 1));
-  if (hitsSelf) return crash('her own tail');
-  state.prev = state.body.map(p => p.slice());
-  state.body.unshift([nx, ny]);
-  if (state.grow > 0) state.grow--; else state.body.pop();
-  // a bite: the head entered an uneaten quarter of the apple
-  const a = state.apple, an = a.n || 2, qx = nx - a.x, qy = ny - a.y;
+  const [dx, dy] = DIRS[R.dir], [hx, hy] = R.body[0], nx = hx + dx, ny = hy + dy;
+  if (nx < 0 || ny < 0 || nx >= R.cols || ny >= R.rows) return crash('the garden wall');
+  const tailMoves = R.grow === 0;
+  if (R.body.some((p, i) => p[0] === nx && p[1] === ny && !(tailMoves && i === R.body.length - 1))) return crash('her own tail');
+  R.prev = R.body.map(p => p.slice());
+  R.body.unshift([nx, ny]);
+  if (R.grow > 0) R.grow--; else R.body.pop();
+  const a = R.apple, an = a.n, qx = nx - a.x, qy = ny - a.y;
   if (qx >= 0 && qx < an && qy >= 0 && qy < an && !a.eaten[qy * an + qx]) {
-    a.eaten[qy * an + qx] = true; state.bites++;
+    a.eaten[qy * an + qx] = true; R.bites++;
     const n = a.eaten.filter(Boolean).length;
-    state.grow += tune.growth_per_bite; state.score += tune.bite_score; state.chomp = tune.chomp_time;
-    burst(cx(nx), cy(ny), 14, [C.red, C.redDark, C.flesh, C.fleshEdge], 200);
-    pop(cx(nx), cy(ny) - 24, `+${tune.bite_score}`, C.ink);
-    sfx.bite(n); events.push({ type: 'bite', n });
+    const v = baseTap() * tune.bite_taps * runMult();
+    R.harvest += v; R.grow += 1; R.chomp = 0.2;
+    runBurst(rcx(nx), rcy(ny), 12, [C.red, C.redDark, C.flesh, C.fleshEdge], 200);
+    runPop(rcx(nx), rcy(ny) - 26, '+' + fmt(v), C.ink);
+    sfx.bite(n); buzz(8); events.push({ type: 'bite', n });
     if (n === an * an) {
-      const bonus = an > 2 ? tune.big_apple_bonus : tune.apple_bonus;
-      state.apples++; state.score += bonus;
-      const ax = BX + (a.x + an / 2) * CELL, ay = BY + (a.y + an / 2) * CELL;
-      burst(ax, ay, an > 2 ? 60 : 30, [C.red, C.flesh, C.pink, C.green, '#f3c64d'], an > 2 ? 420 : 320);
-      state.rings.push({ x: ax, y: ay, life: 0.6 });
-      pop(ax, ay - 46, `Yum! +${bonus}`, C.pinkDark, an > 2 ? 42 : 34);
-      sfx.finish(); events.push({ type: 'apple', apples: state.apples });
-      const next = state.apples + 1, big = next === tune.award_silver_at || next === tune.award_gold_at;
-      if (!spawnApple(big ? tune.big_apple_size : 2)) { finishRun(true); return; }
-      // a story scene at set apple counts only: the chase first, then the comic panels
-      const sc = state.apples === tune.scene_chase_at ? 'chase' : state.apples === tune.scene_xray_at ? 'xray'
-        : state.apples === tune.scene_heart_at ? 'heart' : null;
-      const list = sc ? [sc] : [];
-      if (state.apples === tune.award_silver_at) { list.push('silver'); state.tier = 'silver'; }
-      if (state.apples === tune.extra_life_at && !state.livesEarned) { // one extra life a run
-        state.lives++; state.livesEarned = true;
-        pop(BX + COLS * CELL / 2, BY + 40, 'Extra life!', C.redDark, 34); events.push({ type: 'life' });
-      }
-      if (state.apples === tune.award_gold_at) { list.push('gold'); state.tier = 'gold'; }
-      state.sceneQueue = list.slice(1);
-      if (list.length) startScene(list[0]);
+      R.apples++;
+      const bonus = baseTap() * tune.apple_taps * runMult() * (an > 2 ? 3 : 1);
+      R.harvest += bonus;
+      const ax = R.bx + (a.x + an / 2) * CELL, ay = R.by + (a.y + an / 2) * CELL;
+      runBurst(ax, ay, an > 2 ? 50 : 26, [C.red, C.flesh, C.pink, C.green, C.gold], an > 2 ? 400 : 300);
+      R.rings.push({ x: ax, y: ay, life: 0.6 });
+      runPop(ax, ay - 50, 'Yum! +' + fmt(bonus), C.pinkDark, an > 2 ? 40 : 32);
+      sfx.apple(); events.push({ type: 'apple', apples: R.apples });
+      if (R.apples === tune.award_silver_at) { R.tier = 'silver'; R.banner = { s: 'Silver token earned!', life: 2.2, c: '#8a9bb0' }; sfx.award(); }
+      if (R.apples === tune.award_gold_at) { R.tier = 'gold'; R.banner = { s: 'Gold token earned!', life: 2.2, c: C.goldDark }; sfx.award(); }
+      const next = R.apples + 1, big = next === tune.award_silver_at || next === tune.award_gold_at;
+      if (!spawnApple(big ? tune.big_apple_size : 2)) endRun();
     }
   }
 }
-// Club tokens: earned at set apple counts, claimed by showing the screen to a club member.
-const TIERS = {
-  silver: { title: 'Silver Tier Gamer', name: 'Apple Snacker', color: '#8a9bb0', light: '#eef2f7' },
-  gold: { title: 'Gold Tier Gamer', name: 'Doctor Chaser', color: '#c8901e', light: '#fff4d6' },
-};
-function startScene(sc) {
-  state.scene = sc; state.chaseT = 0;
-  state.chase = sc === 'chase' ? tune.chase_time : sc === 'revive' ? tune.revive_time : TIERS[sc] ? tune.award_time : tune.panel_time;
-  if (sc === 'chase') sfx.chase(); else if (sc === 'revive') sfx.water(); else if (TIERS[sc]) sfx.award(); else sfx.finish();
-  events.push({ type: 'scene', scene: sc });
-}
-// The extra life: Sera stays where she is, turns toward the most open way, and gets a safe moment.
-function revive() {
-  const [hx, hy] = state.body[0], blocked = (x, y) => x < 0 || y < 0 || x >= COLS || y >= ROWS || state.body.slice(0, -1).some(p => p[0] === x && p[1] === y);
-  let bestDir = null, bestRun = 0;
-  for (const d in DIRS) {
-    let n = 0, [x, y] = [hx, hy];
-    while (true) { x += DIRS[d][0]; y += DIRS[d][1]; if (blocked(x, y)) break; n++; }
-    if (n > bestRun) { bestRun = n; bestDir = d; }
-  }
-  if (!bestDir) { finishRun(false); return; } // boxed in on every side: no way out
-  state.dir = bestDir; state.headAngle = angleOf(bestDir); state.queue = []; state.dead = 0; state.moveT = 0;
-  state.prev = state.body.map(p => p.slice()); state.ready = tune.revive_safe;
-  pop(cx(hx), cy(hy) - 30, 'Back on track!', C.green, 28); events.push({ type: 'revive', dir: bestDir });
-}
 function crash(cause) {
-  state.dead = 0.0001; state.cause = cause; state.shake = 0.35; sfx.crash();
-  const [hx, hy] = state.body[0];
-  burst(cx(hx), cy(hy), 18, [C.green, C.pink, C.cream], 240);
+  R.dead = 0.0001; R.cause = cause; R.shake = 0.3; sfx.crash(); buzz(60);
+  const [hx, hy] = R.body[0]; runBurst(rcx(hx), rcy(hy), 16, [C.green, C.pink, C.cream], 240);
   events.push({ type: 'crash', cause });
 }
-function finishRun(full) {
-  state.newBest = state.score > best;
-  if (state.newBest) { best = state.score; saveBest(); }
-  state.gained = full ? 'Sera is full!' : `Ouch! Sera bumped ${state.cause}`;
-  state.overT = 0;
-  state.claim = state.tier; // the end of the run opens on the claim card when a token was earned
-  if (!full && !state.claim) sfx.water(); else if (state.claim) sfx.award();
-  scene = full ? 'results' : 'over';
+function revive() {
+  const [hx, hy] = R.body[0];
+  const blocked = (x, y) => x < 0 || y < 0 || x >= R.cols || y >= R.rows || R.body.slice(0, -1).some(p => p[0] === x && p[1] === y);
+  let bestDir = null, bestRun = 0;
+  for (const d in DIRS) { let n = 0, x = hx, y = hy; while (true) { x += DIRS[d][0]; y += DIRS[d][1]; if (blocked(x, y)) break; n++; } if (n > bestRun) { bestRun = n; bestDir = d; } }
+  if (!bestDir) { endRun(); return; }
+  R.dir = bestDir; R.headAngle = angleOf(bestDir); R.queue = []; R.dead = 0; R.moveT = 0;
+  R.prev = R.body.map(p => p.slice()); R.ready = tune.revive_safe;
+  runPop(rcx(hx), rcy(hy) - 30, 'Back on track!', C.greenDark, 28);
+}
+function endRun() {
+  S.bestRun = Math.max(S.bestRun, R.apples); T.claimShown = false;
+  gain(R.harvest); // banked now: closing the app on the harvest card loses nothing
+  scene = R.tier ? 'claim' : 'harvest'; T.overT = 0;
+  if (R.tier) sfx.award();
+  save(); events.push({ type: 'runEnd', apples: R.apples, harvest: R.harvest });
+}
+function collectHarvest() { // the harvest was banked at endRun; this is the fly-in
+  T.disp = Math.max(0, S.apples - R.harvest);
+  for (let i = 0; i < Math.min(40, 8 + R.apples * 3); i++) T.fly.push({ sx: W / 2 + (fxr() - 0.5) * 200, sy: 640 + (fxr() - 0.5) * 120, x: 0, y: 0, t: -fxr() * 0.5, dur: 0.6 + fxr() * 0.3, k: fxr() });
+  T.pops.push({ x: W / 2, y: 600, s: '+' + fmt(R.harvest), life: 1.4, c: C.pinkDark, size: 52 });
+  sfx.apple(); buzz(25); scene = 'play'; save();
 }
 
-function updateFx(dt) {
-  for (const p of state.parts) { p.life -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 600 * dt; p.vx *= 0.98; p.rot += dt * 8; }
-  state.parts = state.parts.filter(p => p.life > 0);
-  for (const p of state.pops) { p.life -= dt; p.y -= 40 * dt; }
-  state.pops = state.pops.filter(p => p.life > 0);
-  for (const r of state.rings) r.life -= dt;
-  state.rings = state.rings.filter(r => r.life > 0);
-  state.shake = Math.max(0, state.shake - dt);
-  state.chomp = Math.max(0, state.chomp - dt);
-}
-
-// ---- Drawing --------------------------------------------------------------------------
-const FLOWERS = []; // fixed decorations around the board (not gameplay)
-{ let s = 3; const r = () => { s = (s * 48271) % 2147483647; return s / 2147483647; };
-  for (let i = 0; i < 40; i++) {
-    const x = r() * W, y = r() * H;
-    if (x > BX - 26 && x < BX + COLS * CELL + 26 && y > BY - 26 && y < BY + ROWS * CELL + 26) continue;
-    if (y < 96 && x > 260 && x < 1020) continue; // keep the HUD clear
-    FLOWERS.push({ x, y, s: 6 + r() * 7, a: r() * 6, pink: r() > 0.35 });
-  }
-}
-function flower(x, y, s, a, pink = true) {
-  ctx.save(); ctx.translate(x, y); ctx.rotate(a);
-  ctx.lineWidth = Math.max(1.5, s * 0.18); ctx.strokeStyle = C.ink;
-  ctx.fillStyle = pink ? C.pink : '#f6f0e0';
-  for (let i = 0; i < 5; i++) {
-    const t = i / 5 * Math.PI * 2;
-    ctx.beginPath(); ctx.arc(Math.cos(t) * s * 0.62, Math.sin(t) * s * 0.62, s * 0.52, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-  }
-  ctx.fillStyle = pink ? C.pink : '#f6f0e0';
-  for (let i = 0; i < 5; i++) { const t = i / 5 * Math.PI * 2; ctx.beginPath(); ctx.arc(Math.cos(t) * s * 0.62, Math.sin(t) * s * 0.62, s * 0.52 - ctx.lineWidth * 0.6, 0, Math.PI * 2); ctx.fill(); }
-  ctx.fillStyle = '#f3d36b'; ctx.beginPath(); ctx.arc(0, 0, s * 0.32, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-  ctx.restore();
-}
-function drawGarden() {
-  clear(C.bg);
-  for (const f of FLOWERS) flower(f.x, f.y, f.s, f.a, f.pink);
-  // board: soft shadow, rounded frame, checker tiles
-  ctx.save();
-  ctx.fillStyle = 'rgba(90,53,39,0.15)'; roundRect(BX - 14, BY - 8, COLS * CELL + 28, ROWS * CELL + 28, 24); ctx.fill();
-  ctx.fillStyle = '#cfe0b1'; roundRect(BX - 14, BY - 14, COLS * CELL + 28, ROWS * CELL + 28, 24); ctx.fill();
-  ctx.lineWidth = 4; ctx.strokeStyle = C.ink; ctx.stroke();
-  roundRect(BX, BY, COLS * CELL, ROWS * CELL, 10); ctx.clip();
-  for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
-    ctx.fillStyle = (x + y) % 2 ? C.tileB : C.tileA; ctx.fillRect(BX + x * CELL, BY + y * CELL, CELL, CELL);
-  }
-  ctx.restore();
-  ctx.lineWidth = 3; ctx.strokeStyle = C.ink; roundRect(BX, BY, COLS * CELL, ROWS * CELL, 10); ctx.stroke();
-}
-
-// The apple, with the eaten quarters bitten out (cached per bite mask).
+// ---- Run drawing --------------------------------------------------------------------------
 const appleCache = new Map();
-const AP = 2.9; // per 2 cells: the apple picture is drawn this many cells wide when the fruit fills a 2x2 block
+const AP = 2.9;
 function appleCanvas(eaten) {
   const key = eaten.map(Number).join('');
   if (appleCache.has(key)) return appleCache.get(key);
-  const n = Math.round(Math.sqrt(eaten.length)), R = 3, cs = CELL * R;
+  const n = Math.round(Math.sqrt(eaten.length)), Rz = 2, cs = CELL * Rz;
   const size = Math.round(AP * (n / 2) * cs), oc = document.createElement('canvas');
   oc.width = oc.height = size; const g = oc.getContext('2d');
   if (ready(IMG.apple)) g.drawImage(IMG.apple, 0, 0, size, size);
   else { g.fillStyle = C.red; g.beginPath(); g.arc(size / 2, size / 2, size * 0.33, 0, 7); g.fill(); }
-  const c0 = size / 2, c1 = size / 2 + size * 0.02; // the fruit's centre sits a little low in the picture
-  const ox = c0 - n / 2 * cs, oy = c1 - n / 2 * cs, far = size * 2;
+  const c0 = size / 2, c1 = size / 2 + size * 0.02, ox = c0 - n / 2 * cs, oy = c1 - n / 2 * cs, far = size * 2;
   const at = (i, j) => i >= 0 && j >= 0 && i < n && j < n && eaten[j * n + i];
-  const bitePath = (grow) => {
+  const bitePath = grow => {
     const p = new Path2D(), ins = cs * 0.087 - grow, r = cs * 0.145 + grow, ov = cs * 0.06;
     const teethV = (x, ya, yb) => { for (let k = 0; k <= 4; k++) { const yy = ya + (yb - ya) * k / 4; p.moveTo(x + r, yy); p.arc(x, yy, r, 0, Math.PI * 2); } };
     const teethH = (y, xa, xb) => { for (let k = 0; k <= 4; k++) { const xx = xa + (xb - xa) * k / 4; p.moveTo(xx + r, y); p.arc(xx, y, r, 0, Math.PI * 2); } };
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
       if (!eaten[j * n + i]) continue;
-      const L = ox + i * cs, Rr = L + cs, T = oy + j * cs, B = T + cs;
-      // each side: out to the picture's edge, past an eaten neighbour, or short of a whole one with tooth marks
-      const x0 = i === 0 ? -far : at(i - 1, j) ? L - ov : L + ins;
-      const x1 = i === n - 1 ? far : at(i + 1, j) ? Rr + ov : Rr - ins;
-      const y0 = j === 0 ? -far : at(i, j - 1) ? T - ov : T + ins;
-      const y1 = j === n - 1 ? far : at(i, j + 1) ? B + ov : B - ins;
+      const L = ox + i * cs, Rr = L + cs, Tp = oy + j * cs, B = Tp + cs;
+      const x0 = i === 0 ? -far : at(i - 1, j) ? L - ov : L + ins, x1 = i === n - 1 ? far : at(i + 1, j) ? Rr + ov : Rr - ins;
+      const y0 = j === 0 ? -far : at(i, j - 1) ? Tp - ov : Tp + ins, y1 = j === n - 1 ? far : at(i, j + 1) ? B + ov : B - ins;
       p.rect(x0, y0, x1 - x0, y1 - y0);
-      const ya = j === 0 ? T - cs * 0.3 : T, yb = j === n - 1 ? B + cs * 0.3 : B;
-      const xa = i === 0 ? L - cs * 0.3 : L, xb = i === n - 1 ? Rr + cs * 0.3 : Rr;
+      const ya = j === 0 ? Tp - cs * 0.3 : Tp, yb = j === n - 1 ? B + cs * 0.3 : B, xa = i === 0 ? L - cs * 0.3 : L, xb = i === n - 1 ? Rr + cs * 0.3 : Rr;
       if (i > 0 && !at(i - 1, j)) teethV(x0, ya, yb);
       if (i < n - 1 && !at(i + 1, j)) teethV(x1, ya, yb);
       if (j > 0 && !at(i, j - 1)) teethH(y0, xa, xb);
@@ -394,206 +453,330 @@ function appleCanvas(eaten) {
   };
   if (eaten.some(Boolean)) {
     g.save(); g.globalCompositeOperation = 'source-atop';
-    g.fillStyle = C.fleshEdge; g.fill(bitePath(cs * 0.1));
-    g.fillStyle = C.flesh; g.fill(bitePath(cs * 0.064));
-    g.restore();
+    g.fillStyle = C.fleshEdge; g.fill(bitePath(cs * 0.1)); g.fillStyle = C.flesh; g.fill(bitePath(cs * 0.064)); g.restore();
     g.save(); g.globalCompositeOperation = 'destination-out'; g.fill(bitePath(0)); g.restore();
   }
   appleCache.set(key, oc); return oc;
 }
-function drawAppleAt(x, y, eaten, scale = 1, bob = 0) {
+function drawAppleAt(x, y, eaten, scale = 1) {
   const k = Math.sqrt(eaten.length) / 2, s = AP * CELL * scale * k;
   ctx.fillStyle = 'rgba(90,53,39,0.16)';
   ctx.beginPath(); ctx.ellipse(x, y + CELL * 0.95 * scale * k, CELL * 0.85 * scale * k, CELL * 0.22 * scale * k, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.drawImage(appleCanvas(eaten), x - s / 2, y - s / 2 - CELL * 0.12 * scale * k + bob, s, s);
+  ctx.drawImage(appleCanvas(eaten), x - s / 2, y - s / 2 - CELL * 0.12 * scale * k, s, s);
 }
-function drawApple() {
-  const a = state.apple, n = a.n || 2, x = BX + (a.x + n / 2) * CELL, y = BY + (a.y + n / 2) * CELL;
-  const age = state.t - a.born, pop = Math.min(1, age / 0.25);
-  const sc = pop < 1 ? 0.4 + 0.6 * Math.sin(pop * Math.PI / 2) * 1.08 : 1 + Math.sin(state.t * (n > 2 ? 5 : 3)) * (n > 2 ? 0.03 : 0.015);
-  if (n > 2) { // a soft glow marks the big one
-    ctx.save(); ctx.globalAlpha = 0.35 + Math.sin(state.t * 4) * 0.15; ctx.fillStyle = '#f3d36b';
-    ctx.beginPath(); ctx.arc(x, y, CELL * n * 0.62, 0, Math.PI * 2); ctx.fill(); ctx.restore();
-  }
-  drawAppleAt(x, y, a.eaten, sc);
-}
-
-// Sera: a smooth tapering body through the cells, her rattle, and her head from her picture.
+const HEAD = { sx: 38, sy: 286, sw: 226, sh: 192, cx: 128, cy: 97, h: 178 };
 function snakePoints() {
-  const f = state.dead || state.ready > 0 ? 1 : Math.min(1, state.moveT * speed() + ALPHA * STEP * speed());
-  const cur = state.body, prev = state.prev;
-  return cur.map((c, i) => {
-    const p = prev[i] || prev[prev.length - 1];
-    return [cx(p[0] + (c[0] - p[0]) * f), cy(p[1] + (c[1] - p[1]) * f)];
-  });
+  const sp = runSpeed(), f = R.dead || R.ready > 0 || R.revive > 0 ? 1 : Math.min(1, R.moveT * sp + ALPHA * STEP * sp);
+  return R.body.map((c, i) => { const p = R.prev[i] || R.prev[R.prev.length - 1]; return [rcx(p[0] + (c[0] - p[0]) * f), rcy(p[1] + (c[1] - p[1]) * f)]; });
 }
 function drawSera(pts, headAngle, chomp = 0, flash = false) {
   if (pts.length < 2) return;
   const n = pts.length, wMax = CELL * 0.7;
   const widthAt = i => { const t = i / (n - 1); return t < 0.55 ? wMax : wMax * (1 - (t - 0.55) / 0.45 * 0.55); };
-  ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  if (flash) ctx.globalAlpha = 0.45;
-  // soft shadow
+  ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; if (flash) ctx.globalAlpha = 0.45;
   ctx.strokeStyle = 'rgba(90,53,39,0.16)';
   for (let i = n - 1; i > 0; i--) { ctx.lineWidth = widthAt(i); ctx.beginPath(); ctx.moveTo(pts[i][0] + 3, pts[i][1] + 5); ctx.lineTo(pts[i - 1][0] + 3, pts[i - 1][1] + 5); ctx.stroke(); }
-  // rattle at the tail
   const [tx, ty] = pts[n - 1], [ux, uy] = pts[n - 2];
   let ta = Math.atan2(ty - uy, tx - ux); if (tx === ux && ty === uy) ta = Math.atan2(pts[0][1] - ty, pts[0][0] - tx) + Math.PI;
   ctx.save(); ctx.translate(tx, ty); ctx.rotate(ta); ctx.lineWidth = 2.5; ctx.strokeStyle = C.ink;
   const rw = widthAt(n - 1);
-  [[rw * 0.25, rw * 0.62], [rw * 0.75, rw * 0.5], [rw * 1.15, rw * 0.38], [rw * 1.45, rw * 0.24]].forEach(([x, r]) => {
-    ctx.fillStyle = C.cream; ctx.beginPath(); ctx.ellipse(x, 0, r * 0.62, r, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-  });
+  [[rw * 0.25, rw * 0.62], [rw * 0.75, rw * 0.5], [rw * 1.15, rw * 0.38], [rw * 1.45, rw * 0.24]].forEach(([x, r]) => { ctx.fillStyle = C.cream; ctx.beginPath(); ctx.ellipse(x, 0, r * 0.62, r, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); });
   ctx.restore();
-  // outline, then body, then a lighter back stripe
-  ctx.strokeStyle = C.ink;
-  for (let i = n - 1; i > 0; i--) { ctx.lineWidth = widthAt(i) + 6; ctx.beginPath(); ctx.moveTo(...pts[i]); ctx.lineTo(...pts[i - 1]); ctx.stroke(); }
-  ctx.strokeStyle = C.green;
-  for (let i = n - 1; i > 0; i--) { ctx.lineWidth = widthAt(i); ctx.beginPath(); ctx.moveTo(...pts[i]); ctx.lineTo(...pts[i - 1]); ctx.stroke(); }
-  ctx.strokeStyle = C.greenLight;
-  for (let i = n - 1; i > 0; i--) { ctx.lineWidth = widthAt(i) * 0.28; ctx.beginPath(); ctx.moveTo(...pts[i]); ctx.lineTo(...pts[i - 1]); ctx.stroke(); }
-  // little back spots every few segments
-  ctx.fillStyle = C.greenDark;
-  for (let i = 2; i < n - 1; i += 2) { const [x, y] = pts[i]; ctx.beginPath(); ctx.arc(x, y, widthAt(i) * 0.09, 0, Math.PI * 2); ctx.fill(); }
-  // head
-  const [hx, hy] = pts[0], bulge = 1 + (chomp > 0 ? Math.sin((chomp / tune.chomp_time) * Math.PI) * 0.16 : 0);
+  ctx.strokeStyle = C.ink; for (let i = n - 1; i > 0; i--) { ctx.lineWidth = widthAt(i) + 6; ctx.beginPath(); ctx.moveTo(...pts[i]); ctx.lineTo(...pts[i - 1]); ctx.stroke(); }
+  ctx.strokeStyle = C.green; for (let i = n - 1; i > 0; i--) { ctx.lineWidth = widthAt(i); ctx.beginPath(); ctx.moveTo(...pts[i]); ctx.lineTo(...pts[i - 1]); ctx.stroke(); }
+  ctx.strokeStyle = C.greenLight; for (let i = n - 1; i > 0; i--) { ctx.lineWidth = widthAt(i) * 0.28; ctx.beginPath(); ctx.moveTo(...pts[i]); ctx.lineTo(...pts[i - 1]); ctx.stroke(); }
+  ctx.fillStyle = C.greenDark; for (let i = 2; i < n - 1; i += 2) { const [x, y] = pts[i]; ctx.beginPath(); ctx.arc(x, y, widthAt(i) * 0.09, 0, Math.PI * 2); ctx.fill(); }
+  const [hx, hy] = pts[0], bulge = 1 + (chomp > 0 ? Math.sin((chomp / 0.2) * Math.PI) * 0.16 : 0);
   ctx.translate(hx, hy); ctx.rotate(headAngle + Math.PI);
   const k = (CELL * 1.5 / HEAD.h) * bulge;
-  if (ready(IMG.top)) {
-    ctx.drawImage(IMG.top, HEAD.sx, HEAD.sy, HEAD.sw, HEAD.sh, -HEAD.cx * k, -HEAD.cy * k, HEAD.sw * k, HEAD.sh * k);
-  } else { // drawn stand-in until the picture loads
-    ctx.fillStyle = C.green; ctx.strokeStyle = C.ink; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.ellipse(0, 0, CELL * 0.6, CELL * 0.5, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-  }
+  if (ready(IMG['sera-top'])) ctx.drawImage(IMG['sera-top'], HEAD.sx, HEAD.sy, HEAD.sw, HEAD.sh, -HEAD.cx * k, -HEAD.cy * k, HEAD.sw * k, HEAD.sh * k);
   ctx.restore();
 }
-
-function drawFx() {
-  for (const r of state.rings) {
-    const t = 1 - r.life / 0.6; ctx.strokeStyle = `rgba(222,139,181,${1 - t})`; ctx.lineWidth = 6 * (1 - t) + 1;
-    ctx.beginPath(); ctx.arc(r.x, r.y, 20 + t * 90, 0, Math.PI * 2); ctx.stroke();
+function heart(x, y, r) {
+  ctx.save(); ctx.translate(x, y); ctx.beginPath(); ctx.moveTo(0, r * 0.95);
+  ctx.bezierCurveTo(-r * 1.6, -r * 0.1, -r * 0.9, -r * 1.35, 0, -r * 0.45);
+  ctx.bezierCurveTo(r * 0.9, -r * 1.35, r * 1.6, -r * 0.1, 0, r * 0.95); ctx.closePath();
+  ctx.fillStyle = C.red; ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = C.ink; ctx.stroke();
+  ctx.fillStyle = C.paper; ctx.fillRect(-r * 0.12, -r * 0.5, r * 0.24, r * 0.8); ctx.fillRect(-r * 0.4, -r * 0.22, r * 0.8, r * 0.24);
+  ctx.restore();
+}
+function drawRun() {
+  BTN = [];
+  pic('orchard-bg', 0, 0, W, H);
+  ctx.fillStyle = 'rgba(243,233,210,0.55)'; ctx.fillRect(0, 0, W, H);
+  ctx.save();
+  if (R.shake > 0) { const m = R.shake * 20; ctx.translate(Math.sin(R.t * 90) * m, Math.cos(R.t * 77) * m * 0.6); }
+  const bw = R.cols * CELL, bh = R.rows * CELL;
+  panel(R.bx - 12, R.by - 12, bw + 24, bh + 24, 22, '#cfe0b1', C.ink, 4);
+  ctx.save(); roundRect(R.bx, R.by, bw, bh, 10); ctx.clip();
+  for (let y = 0; y < R.rows; y++) for (let x = 0; x < R.cols; x++) { ctx.fillStyle = (x + y) % 2 ? '#e6efd2' : '#f8f2de'; ctx.fillRect(R.bx + x * CELL, R.by + y * CELL, CELL, CELL); }
+  ctx.restore();
+  // apple
+  const a = R.apple, an = a.n, ax = R.bx + (a.x + an / 2) * CELL, ay = R.by + (a.y + an / 2) * CELL;
+  const age = R.t - a.born, popIn = Math.min(1, age / 0.25);
+  const sc = popIn < 1 ? 0.4 + 0.6 * Math.sin(popIn * Math.PI / 2) * 1.08 : 1 + Math.sin(R.t * (an > 2 ? 5 : 3)) * (an > 2 ? 0.03 : 0.015);
+  if (an > 2) { ctx.save(); ctx.globalAlpha = 0.35 + Math.sin(R.t * 4) * 0.15; ctx.fillStyle = C.gold; ctx.beginPath(); ctx.arc(ax, ay, CELL * an * 0.62, 0, Math.PI * 2); ctx.fill(); ctx.restore(); }
+  drawAppleAt(ax, ay, a.eaten, sc);
+  drawSera(snakePoints(), R.headAngle, R.chomp, R.dead > 0 && Math.floor(R.dead * 12) % 2 === 0);
+  for (const r of R.rings) { const t = 1 - r.life / 0.6; ctx.strokeStyle = `rgba(222,139,181,${1 - t})`; ctx.lineWidth = 6 * (1 - t) + 1; ctx.beginPath(); ctx.arc(r.x, r.y, 20 + t * 90, 0, Math.PI * 2); ctx.stroke(); }
+  drawShards(R.parts);
+  for (const p of R.pops) { ctx.save(); ctx.globalAlpha = Math.min(1, p.life / 0.4); text(p.s, p.x, p.y, p.size, p.c, 'center', 'bold', C.paper); ctx.restore(); }
+  ctx.restore();
+  // HUD
+  panel(16, 14, W - 32, 112, 24, C.paper);
+  pic('basket', 28, 22, 96, 96);
+  text('HARVEST', 136, 46, 18, C.pinkDark, 'left');
+  fitText('+' + fmt(R.harvest), 136, 86, 46, 300, C.ink, 'left');
+  picC('apple', 470, 70, 56, 56); text('x' + R.apples, 500, 72, 34, C.ink, 'left');
+  for (let i = 0; i < R.lives; i++) heart(470 + i * 34, 112, 11);
+  // pause button
+  panel(W - 98, 30, 70, 70, 18, C.cream);
+  ctx.fillStyle = C.ink; ctx.fillRect(W - 74, 48, 8, 34); ctx.fillRect(W - 60, 48, 8, 34);
+  button('pause', W - 110, 18, 94, 94, () => { scene = 'pause'; });
+  // bottom hint
+  const hy = R.by + bh + 40;
+  if (R.t < 6 || S.runs <= 2) text('Swipe anywhere to steer', W / 2, hy + 10, 26, C.ink, 'center', 'bold', C.paper);
+  if (R.ready > 0 && !R.dead && R.revive <= 0) text('Go!', W / 2, R.by + bh / 2, 96, C.pink, 'center', 'bold', C.ink);
+  if (R.banner) { ctx.save(); ctx.globalAlpha = Math.min(1, R.banner.life / 0.4); panel(90, 220, W - 180, 80, 24, C.paper, R.banner.c, 5); text(R.banner.s, W / 2, 260, 34, R.banner.c, 'center', 'bold', C.ink); ctx.restore(); }
+  if (R.revive > 0) {
+    ctx.fillStyle = 'rgba(243,233,210,0.75)'; ctx.fillRect(0, 0, W, H);
+    panel(80, 330, W - 160, 560, 30, C.paper);
+    if (ready(IMG['carus-water'])) { const h = 360, w = h * 1740 / 1820; ctx.drawImage(IMG['carus-water'], 60, 60, 1740, 1820, W / 2 - w / 2, 360, w, h); }
+    text('Carus to the rescue!', W / 2, 770, 40, C.pink, 'center', 'bold', C.ink);
+    text('Extra life used', W / 2, 830, 26, C.ink);
   }
-  for (const p of state.parts) {
+}
+function drawShards(list) {
+  for (const p of list) {
     ctx.save(); ctx.globalAlpha = Math.min(1, p.life / 0.3); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
     ctx.fillStyle = p.c; ctx.strokeStyle = C.ink; ctx.lineWidth = 1.2;
     ctx.beginPath(); ctx.moveTo(-p.r, -p.r * 0.6); ctx.lineTo(p.r, -p.r * 0.8); ctx.lineTo(p.r * 0.6, p.r); ctx.lineTo(-p.r * 0.8, p.r * 0.7); ctx.closePath(); ctx.fill(); ctx.stroke();
     ctx.restore();
   }
-  for (const p of state.pops) {
-    ctx.save(); ctx.globalAlpha = Math.min(1, p.life / 0.4);
-    text(p.s, p.x, p.y, p.size, p.c, 'center', 'bold', '#fffaf0'); ctx.restore();
+}
+function updateShards(list, dt) {
+  for (const p of list) { p.life -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 600 * dt; p.vx *= 0.98; p.rot += dt * 8; }
+  return list.filter(p => p.life > 0);
+}
+
+// ---- Orchard drawing ----------------------------------------------------------------------
+function drawOrchard() {
+  BTN = [];
+  pic('orchard-bg', 0, 0, W, H);
+  if (!ready(IMG['orchard-bg'])) clear('#cfe0b1');
+  // tree (shaken pose and a squash on each tap)
+  const sq = T.squash > 0 ? Math.sin(T.squash / 0.12 * Math.PI) * 0.04 : 0;
+  ctx.save(); ctx.translate(TREE.x + TREE.w / 2, TREE.y + TREE.h); ctx.scale(1 + sq, 1 - sq);
+  pic(T.shake > 0 ? 'tree-shake' : 'tree', -TREE.w / 2, -TREE.h, TREE.w, TREE.h); ctx.restore();
+  // helpers at work
+  const bs = T.bursts;
+  if (bs.cart) { const p = 1 - bs.cart.left / bs.cart.total, x = -120 + p * (W + 240); picC('apple-cart', x, 640 + Math.abs(Math.sin(T.t * 14)) * -6, 170, 170); }
+  if (bs.carus) picC('carus-basket', 600, 560 - Math.abs(Math.sin(T.t * 9)) * 18, 190, 190, Math.sin(T.t * 9) * 0.06);
+  if (bs.snacklet) { const a = T.t * 5; picC('snacklet-spin', 360 + Math.cos(a) * 200, 400 + Math.sin(a) * 150, 140, 140); }
+  // Sera at the tree's foot, cheering on the first taps
+  picC('sera-face', 112, 612, 120, 120, Math.sin(T.t * 2) * 0.05);
+  if (S.taps < 6 && scene === 'play') { panel(30, 500, 230, 60, 20, C.paper); text('Tap the tree!', 145, 530, 26, C.ink); }
+  // golden apple
+  if (T.golden) { const g = T.golden, a = Math.min(1, g.life / 0.6), bob = Math.sin(T.t * 5) * 8;
+    ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = 'rgba(243,198,77,0.35)'; ctx.beginPath(); ctx.arc(g.x, g.y + bob, 64 + Math.sin(T.t * 8) * 6, 0, Math.PI * 2); ctx.fill();
+    picC('golden-apple', g.x, g.y + bob, 104, 104, Math.sin(T.t * 3) * 0.15); ctx.restore(); }
+  // leaves, pops
+  drawShards(T.parts);
+  // HUD: basket and apples
+  const wob = T.basketWobble > 0 ? Math.sin(T.basketWobble * 40) * 0.08 * T.basketWobble / 0.3 : 0;
+  panel(16, 14, W - 32, 124, 24, C.paper);
+  picC('basket', 72, 76, 104, 104, wob);
+  fitText(fmt(T.disp), 136, 64, 58, 330, C.ink, 'left');
+  text(`+${fmt(tapValue())} per tap${T.frenzy > 0 ? '  FRENZY!' : ''}`, 138, 110, 22, T.frenzy > 0 ? C.goldDark : C.soft, 'left');
+  if (S.vitamins > 0) { panel(520, 34, 172, 84, 20, '#fde9f2', C.ink, 2.5, false); picC('vitamin', 560, 76, 64, 64, -0.3); text('x' + fmtX(mult()), 640, 66, 30, C.pinkDark); text(S.vitamins + ' vit.', 640, 98, 17, C.soft); }
+  // loop progress bar, or the check-up button
+  const goal = loopGoal(), p = Math.min(1, S.loopApples / goal), rdy = checkupReady();
+  const by = 148;
+  panel(16, by, W - 32, 52, 18, rdy ? '#fde9f2' : C.paper, rdy ? C.pinkDark : C.ink, rdy ? 4 : 3);
+  ctx.save(); roundRect(20, by + 4, (W - 40) * p, 44, 15); ctx.fillStyle = rdy ? `rgba(222,139,181,${0.55 + Math.sin(T.t * 6) * 0.25})` : 'rgba(157,181,127,0.6)'; ctx.fill(); ctx.restore();
+  const label = rdy ? `Loop ${S.loop} done!  Tap for Carus's check-up (+${vitaminsNow()} vitamin${vitaminsNow() === 1 ? '' : 's'})` : `Loop ${S.loop}${S.loop > tune.loops ? ' (bonus)' : ''}  ·  Check-up at ${fmt(goal)}  (${Math.floor(p * 100)}%)`;
+  fitText(label, W / 2, by + 27, 22, W - 70, C.ink);
+  if (rdy) button('checkup', 16, by, W - 32, 52, () => { scene = 'checkup'; });
+  // Snack Run button with the appetite meter
+  const need = appetiteNeed(), full = S.appetite >= need, ry = 676;
+  const pulse = full ? 1 + Math.sin(T.t * 7) * 0.025 : 1;
+  ctx.save(); ctx.translate(W / 2, ry + 55); ctx.scale(pulse, pulse);
+  panel(-300, -55, 600, 110, 30, full ? C.gold : C.paper, C.ink, 4);
+  if (!full) { ctx.save(); roundRect(-296, -51, 592 * S.appetite / need, 102, 27); ctx.fillStyle = 'rgba(222,139,181,0.55)'; ctx.fill(); ctx.restore(); }
+  picC('sera-face', -230, 0, 84, 84, full ? Math.sin(T.t * 10) * 0.12 : 0);
+  text(full ? 'SNACK RUN!' : 'Snack Run', 30, full ? -4 : -14, full ? 46 : 36, full ? C.paper : C.ink, 'center', 'bold', full ? C.ink : null);
+  if (!full) text(`Tap ${need - S.appetite} more to get Sera hungry`, 30, 26, 20, C.soft, 'center', 'normal');
+  else text('Swipe to steer · big harvest', 30, 34, 18, C.ink, 'center', 'bold');
+  ctx.restore();
+  button('run', 60, ry, 600, 110, () => { if (S.appetite >= appetiteNeed()) startRun(); else { sfx.no(); T.toast = { s: 'Tap the tree to fill her appetite', life: 1.4 }; } });
+  drawShop();
+  // flying apples and pops on top
+  for (const f of T.fly) { if (f.t < 0) continue; picC('apple', f.x, f.y, 34, 34, f.t * 8); }
+  for (const p of T.pops) { ctx.save(); ctx.globalAlpha = Math.min(1, p.life / 0.4); text(p.s, p.x, p.y, p.size, p.c, 'center', 'bold', C.paper); ctx.restore(); }
+  if (T.toast) { ctx.save(); ctx.globalAlpha = Math.min(1, T.toast.life / 0.3); panel(110, 590, W - 220, 64, 20, C.paper); fitText(T.toast.s, W / 2, 622, 24, W - 250, C.ink); ctx.restore(); }
+  // mute
+  text(muted ? 'sound off' : '', W - 24, H - 10, 14, C.soft, 'right', 'normal');
+}
+function drawShop() {
+  const top = 800;
+  panel(12, top, W - 24, H - top - 12, 26, 'rgba(255,250,240,0.96)');
+  // tabs
+  const tabs = [['up', 'Upgrades'], ['help', 'Helpers']];
+  tabs.forEach(([id, name], i) => {
+    const x = 28 + i * 336, on = T.tab === id;
+    panel(x, top + 12, 328, 56, 18, on ? C.green : C.cream, C.ink, 3, false);
+    text(name, x + 164, top + 40, 26, on ? C.paper : C.ink, 'center', 'bold', on ? C.ink : null);
+    const any = id === 'up' ? UPGRADES.some(u => u.loop <= S.loop && S.up[u.id] < u.max() && S.apples >= upPrice(u)) : HELPERS.some(h => h.loop <= S.loop && !T.bursts[h.id] && S.apples >= helpPrice(h));
+    if (any && !on) { ctx.fillStyle = C.red; ctx.beginPath(); ctx.arc(x + 312, top + 20, 11, 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle = C.ink; ctx.lineWidth = 2; ctx.stroke(); }
+    button('tab-' + id, x, top + 8, 328, 64, () => { T.tab = id; sfx.tap(); });
+  });
+  const rows = T.tab === 'up' ? UPGRADES : HELPERS, rh = 74;
+  let y = top + 80, idx = 0;
+  for (const it of rows) {
+    if (it.loop > S.loop + 1) continue;
+    idx++;
+    const locked = it.loop > S.loop, isUp = T.tab === 'up';
+    const lvl = isUp ? S.up[it.id] : S.helpers[it.id], maxed = isUp && lvl >= it.max();
+    const price = isUp ? upPrice(it) : helpPrice(it), burst = !isUp && T.bursts[it.id];
+    const can = !locked && !maxed && !burst && S.apples >= price;
+    const fl = T.flash[it.id] > 0 ? T.flash[it.id] / 0.35 : 0;
+    panel(24, y, W - 48, rh - 8, 18, fl > 0 ? `rgba(243,198,77,${0.3 + fl * 0.5})` : locked ? '#ece6d8' : C.paper, locked ? C.grey : C.ink, 2.5, false);
+    ctx.save(); if (locked) ctx.globalAlpha = 0.4; picC(it.icon, 64, y + 35, 60, 60); ctx.restore();
+    if (locked) {
+      text(it.name, 104, y + 22, 24, C.soft, 'left');
+      text(`Unlocks after check-up ${it.loop - 1}`, 104, y + 50, 18, C.soft, 'left', 'normal');
+    } else {
+      text(it.name + (isUp && lvl > 0 ? `  Lv ${lvl}` : ''), 104, y + 22, 24, C.ink, 'left');
+      const eff = isUp ? (maxed ? 'Maxed!' : it.effect()) : burst ? `Working... ${burst.left.toFixed(1)}s` : `Auto-taps ${it.rate()}/s for ${helpTime(it)}s`;
+      fitText(eff, 104, y + 50, 18, 360, burst ? C.pinkDark : C.soft, 'left', 'normal');
+      if (burst) { ctx.fillStyle = 'rgba(222,139,181,0.6)'; roundRect(104, y + 60, 360 * burst.left / burst.total, 6, 3); ctx.fill(); }
+    }
+    // price button
+    const bx = W - 220, bw = 184;
+    if (!locked && !maxed) {
+      const pr = can ? 1 : Math.min(1, S.apples / price);
+      const glow = can ? 1 + Math.sin(T.t * 6 + idx) * 0.03 : 1;
+      ctx.save(); ctx.translate(bx + bw / 2, y + 35); ctx.scale(glow, glow);
+      panel(-bw / 2, -27, bw, 54, 16, can ? C.green : C.cream, C.ink, 3, false);
+      if (!can && !burst) { ctx.save(); roundRect(-bw / 2 + 3, -24, (bw - 6) * pr, 48, 13); ctx.fillStyle = 'rgba(157,181,127,0.45)'; ctx.fill(); ctx.restore(); }
+      picC('apple', -bw / 2 + 28, 0, 34, 34);
+      fitText(burst ? 'busy' : fmt(price), 14, 1, 28, bw - 64, can ? C.paper : C.ink, 'center', 'bold', can ? C.ink : null);
+      ctx.restore();
+      button('buy-' + it.id, 24, y, W - 48, rh - 8, () => { isUp ? buyUpgrade(it) : buyHelper(it); });
+    }
+    y += rh;
   }
 }
 
-// A drawn heart with a little white medical cross: one per extra life.
-function heart(x, y, r) {
-  ctx.save(); ctx.translate(x, y);
-  ctx.beginPath(); ctx.moveTo(0, r * 0.95);
-  ctx.bezierCurveTo(-r * 1.6, -r * 0.1, -r * 0.9, -r * 1.35, 0, -r * 0.45);
-  ctx.bezierCurveTo(r * 0.9, -r * 1.35, r * 1.6, -r * 0.1, 0, r * 0.95); ctx.closePath();
-  ctx.fillStyle = C.red; ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = C.ink; ctx.stroke();
-  ctx.fillStyle = '#fffaf0'; ctx.fillRect(-r * 0.12, -r * 0.5, r * 0.24, r * 0.8); ctx.fillRect(-r * 0.4, -r * 0.22, r * 0.8, r * 0.24);
-  ctx.restore();
+// ---- Cards ------------------------------------------------------------------------------
+function dim(a = 0.7) { ctx.fillStyle = `rgba(243,233,210,${a})`; ctx.fillRect(0, 0, W, H); }
+function bigButton(id, label, x, y, w, h, fill, fn) {
+  panel(x, y, w, h, 26, fill); text(label, x + w / 2, y + h / 2, 34, C.paper, 'center', 'bold', C.ink); button(id, x, y, w, h, fn);
 }
-function drawHUD() {
-  // left: score with a small apple
-  drawAppleAt(BX + 26, 52, [false, false, false, false], 0.62);
-  text(`${state.score}`, BX + 62, 54, 38, C.ink, 'left');
-  text('SCORE', BX + 64, 24, 15, C.pinkDark, 'left');
-  // centre: the title
-  text(TITLE, W / 2, 50, 34, C.green, 'center', 'bold', C.ink);
-  // right: apples eaten and best
-  const rx = BX + COLS * CELL;
-  text(`${Math.max(best, state.score)}`, rx, 54, 38, C.ink, 'right');
-  text('BEST', rx - 2, 24, 15, C.pinkDark, 'right');
-  text(`Apples ${state.apples}`, rx - 120, 54, 22, C.ink, 'right', 'bold');
-  for (let i = 0; i < state.lives; i++) heart(rx - 290 - i * 40, 54, 15);
+function drawTitle() {
+  BTN = [];
+  pic('orchard-bg', 0, 0, W, H);
+  pic('tree', 192, 330, 336, 378);
+  picC('snacklet', 200, 690, 170, 170, Math.sin(T.t * 2) * 0.05);
+  picC('carus-basket', 540, 680, 190, 190, Math.sin(T.t * 2 + 1) * 0.05);
+  panel(50, 120, W - 100, 170, 34, C.paper);
+  text(TITLE, W / 2, 190, 70, C.green, 'center', 'bold', C.ink);
+  text('Tap · Snack · Grow', W / 2, 252, 26, C.pinkDark);
+  const blink = 0.75 + Math.sin(T.t * 5) * 0.25;
+  ctx.save(); ctx.globalAlpha = blink; text('Tap to start', W / 2, 900, 54, C.pink, 'center', 'bold', C.ink); ctx.restore();
+  if (S.totalApples > 0) text(`Welcome back${S.name ? ', ' + S.name : ''}!  Loop ${S.loop}`, W / 2, 970, 26, C.ink, 'center', 'bold', C.paper);
+  text('Swipe in runs · tap everything else', W / 2, 1200, 22, C.ink, 'center', 'normal', C.paper);
+  button('start', 0, 0, W, H, startGame);
 }
-
-function drawPlayfield() {
-  ctx.save();
-  if (state.shake > 0) { const m = state.shake * 22; ctx.translate(Math.sin(state.t * 90) * m, Math.cos(state.t * 77) * m * 0.6); }
-  drawGarden(); drawApple();
-  const flash = state.dead > 0 && Math.floor(state.dead * 12) % 2 === 0;
-  drawSera(snakePoints(), state.headAngle, state.chomp, flash);
-  drawFx();
+function drawHarvest() {
+  BTN = []; drawRun(); BTN = []; dim(0.8);
+  panel(60, 260, W - 120, 700, 34, C.paper);
+  text(R.cause ? `Sera bumped ${R.cause}` : 'Sera is full!', W / 2, 320, 28, C.soft);
+  text('Harvest!', W / 2, 390, 64, C.pink, 'center', 'bold', C.ink);
+  picC('basket', W / 2, 540, 220, 220, Math.sin(T.t * 3) * 0.05);
+  fitText('+' + fmt(R.harvest), W / 2, 700, 72, W - 180, C.green, 'center', 'bold', C.ink);
+  text(`${R.apples} apple${R.apples === 1 ? '' : 's'} · ${R.bites} bites · best ${S.bestRun}`, W / 2, 770, 24, C.soft, 'center', 'normal');
+  bigButton('collect', 'Collect', 150, 830, W - 300, 100, C.green, collectHarvest);
+}
+function drawClaim() {
+  BTN = []; drawRun(); BTN = []; dim(0.85);
+  const gold = R.tier === 'gold', col = gold ? C.goldDark : '#8a9bb0', light = gold ? '#fff4d6' : '#eef2f7';
+  panel(40, 110, W - 80, 1060, 34, light, col, 6);
+  text('You earned a club token!', W / 2, 170, 34, C.ink);
+  ctx.save(); ctx.translate(W / 2, 360); ctx.rotate(T.t * 0.4); ctx.fillStyle = col; ctx.globalAlpha = 0.18;
+  for (let i = 0; i < 12; i++) { ctx.rotate(Math.PI / 6); ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-22, -180); ctx.lineTo(22, -180); ctx.closePath(); ctx.fill(); }
   ctx.restore();
-  drawHUD();
-  if (state.chase > 0) {
-    if (state.scene === 'chase') drawChase();
-    else if (state.scene === 'revive') drawRevive();
-    else if (TIERS[state.scene]) drawAward(state.scene, true);
-    else drawPanel();
+  picC(gold ? 'token-gold' : 'token-silver', W / 2, 360, 300 + Math.sin(T.t * 3) * 6, 300 + Math.sin(T.t * 3) * 6);
+  text(gold ? 'Gold Tier Gamer' : 'Silver Tier Gamer', W / 2, 545, 30, col, 'center', 'bold', C.ink);
+  text(gold ? 'Doctor Chaser' : 'Apple Snacker', W / 2, 600, 56, C.paper, 'center', 'bold', C.ink);
+  drawQR(`${S.name || 'Player'} | ${R.apples} apples | pizza`, W / 2 - 130, 650, 260);
+  text(S.name || 'Player', W / 2, 935, 26, C.ink);
+  text('Show this screen to a club member', W / 2, 985, 26, C.ink);
+  text('to claim your token.', W / 2, 1020, 26, C.ink);
+  bigButton('claim-ok', 'Continue', 170, 1060, W - 340, 86, C.green, () => { scene = 'harvest'; });
+}
+function drawCheckup() {
+  BTN = []; drawOrchard(); BTN = []; dim(0.82);
+  panel(36, 120, W - 72, 1040, 34, C.paper);
+  text("Carus's check-up", W / 2, 180, 46, C.pink, 'center', 'bold', C.ink);
+  if (ready(IMG.checkup)) { ctx.save(); roundRect(60, 225, W - 120, 350, 18); ctx.clip(); ctx.drawImage(IMG.checkup, 60, 225, W - 120, 350); ctx.restore(); ctx.lineWidth = 3; ctx.strokeStyle = C.ink; roundRect(60, 225, W - 120, 350, 18); ctx.stroke(); }
+  const v = vitaminsNow(), m2 = 1 + (S.vitamins + v) * tune.vitamin_bonus;
+  picC('vitamin', 150, 660, 100, 100, -0.3);
+  text(`+${v} vitamin${v === 1 ? '' : 's'}`, 220, 645, 44, C.pinkDark, 'left', 'bold', C.ink);
+  text(`Everything x${fmtX(mult())} -> x${fmtX(m2)}`, 220, 690, 26, C.ink, 'left');
+  text('Starts over: apples, upgrades, helpers', W / 2, 770, 24, C.soft, 'center', 'normal');
+  const nxt = S.loop + 1, news = [...HELPERS, ...UPGRADES].filter(x => x.loop === nxt);
+  if (news.length) { text(`New in loop ${nxt}:`, W / 2, 830, 26, C.ink); news.forEach((x, i) => { const cx = W / 2 + (i - (news.length - 1) / 2) * 150; picC(x.icon, cx, 900, 76, 76); fitText(x.name, cx, 952, 20, 140, C.ink); }); }
+  else if (nxt > tune.loops) { text('Finish your last loop!', W / 2, 860, 30, C.ink); }
+  bigButton('do-checkup', 'Check-up!', 70, 1010, 330, 110, C.pink, doCheckup);
+  panel(420, 1010, 230, 110, 26, C.cream); text('Not yet', 535, 1065, 30, C.ink); button('not-yet', 420, 1010, 230, 110, () => { scene = 'play'; });
+}
+function doCheckup() {
+  const v = vitaminsNow();
+  S.vitamins += v; S.loop++;
+  S.apples = 0; S.loopApples = 0; S.up = freshSave().up; S.helpers = freshSave().helpers; S.appetite = tune.appetite_taps;
+  T.bursts = {}; T.disp = 0; T.frenzy = 0; T.readyPinged = true;
+  sfx.checkup(); buzz(60); events.push({ type: 'checkup', loop: S.loop, vitamins: S.vitamins });
+  scene = 'unlock'; T.overT = 0; save();
+}
+function drawUnlock() {
+  BTN = []; drawOrchard(); BTN = []; dim(0.85);
+  panel(50, 220, W - 100, 820, 34, C.paper);
+  const done = S.loop > tune.loops;
+  text(done ? `All ${tune.loops} loops done!` : `Loop ${S.loop}!`, W / 2, 300, 60, C.pink, 'center', 'bold', C.ink);
+  picC('vitamin', W / 2, 440, 150, 150, Math.sin(T.t * 3) * 0.2);
+  text(`Everything x${fmtX(mult())}`, W / 2, 560, 40, C.pinkDark, 'center', 'bold', C.ink);
+  if (done) {
+    picC('snacklet-spin', W / 2, 700, 170, 170);
+    text('More helpers, levels and upgrades', W / 2, 820, 28, C.ink);
+    text('are coming soon. Keep growing!', W / 2, 858, 28, C.ink);
+  } else {
+    const news = [...HELPERS, ...UPGRADES].filter(x => x.loop === S.loop);
+    text('New:', W / 2, 640, 30, C.ink);
+    news.forEach((x, i) => { const cx = W / 2 + (i - (news.length - 1) / 2) * 190; picC(x.icon, cx, 740, 120, 120, Math.sin(T.t * 3 + i) * 0.08); fitText(x.name, cx, 830, 24, 180, C.ink); });
   }
-  if (state.ready > 0 && scene === 'play') text('Go!', W / 2, BY + ROWS * CELL / 2, 72, C.pink, 'center', 'bold', C.ink);
+  bigButton('unlock-ok', "Let's grow!", 160, 920, W - 320, 96, C.green, () => { scene = 'play'; });
+}
+function drawAway() {
+  BTN = []; drawOrchard(); BTN = []; dim(0.8);
+  panel(70, 330, W - 140, 600, 34, C.paper);
+  text('While you were away', W / 2, 400, 40, C.ink);
+  picC('tree-shake', W / 2, 560, 230, 260);
+  text('the tree dropped', W / 2, 715, 28, C.soft, 'center', 'normal');
+  fitText('+' + fmt(T.awayGift), W / 2, 775, 64, W - 200, C.green, 'center', 'bold', C.ink);
+  bigButton('away-ok', 'Collect', 180, 820, W - 360, 90, C.green, () => {
+    gain(T.awayGift); for (let i = 0; i < 20; i++) T.fly.push({ sx: W / 2 + (fxr() - 0.5) * 200, sy: 600, x: 0, y: 0, t: -fxr() * 0.4, dur: 0.6 + fxr() * 0.3, k: fxr() });
+    sfx.apple(); scene = 'play';
+  });
 }
 
-function card(w, h) {
-  ctx.fillStyle = 'rgba(243,233,210,0.72)'; ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = 'rgba(90,53,39,0.2)'; roundRect(W / 2 - w / 2 + 6, H / 2 - h / 2 + 10, w, h, 28); ctx.fill();
-  ctx.fillStyle = '#fffaf0'; roundRect(W / 2 - w / 2, H / 2 - h / 2, w, h, 28); ctx.fill();
-  ctx.lineWidth = 4; ctx.strokeStyle = C.ink; ctx.stroke();
-}
-function face(x, y, s, wobble = 0) {
-  if (!ready(IMG.face)) return;
-  ctx.save(); ctx.translate(x, y); ctx.rotate(wobble);
-  ctx.drawImage(IMG.face, 250, 280, 520, 480, -s / 2, -s * 480 / 520 / 2, s, s * 480 / 520); ctx.restore();
-}
-
-// The title's hint: a bouncing gift box with sparkles and a starburst sticker, never saying what is inside.
-function sparkle(x, y, r, c) {
-  ctx.fillStyle = c; ctx.beginPath();
-  for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4, rr = i % 2 ? r * 0.28 : r; ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); }
-  ctx.closePath(); ctx.fill();
-}
-function drawGiftTeaser(x, y, t) {
-  ctx.save();
-  // rays
-  ctx.save(); ctx.translate(x, y); ctx.rotate(t * 0.5); ctx.globalAlpha = 0.35;
-  for (let i = 0; i < 10; i++) { ctx.rotate(Math.PI / 5); ctx.fillStyle = i % 2 ? '#f3d36b' : C.pink; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-16, -120); ctx.lineTo(16, -120); ctx.closePath(); ctx.fill(); }
-  ctx.restore();
-  // the box, hopping and wiggling
-  const hop = Math.max(0, Math.sin(t * 4)) * 16, wig = Math.sin(t * 8) * 0.06 * (hop > 4 ? 1 : 0);
-  ctx.save(); ctx.translate(x, y + 30 - hop); ctx.rotate(wig);
-  ctx.lineWidth = 3.5; ctx.strokeStyle = C.ink; ctx.lineJoin = 'round';
-  ctx.fillStyle = C.pink; roundRect(-48, -34, 96, 74, 8); ctx.fill(); ctx.stroke();           // box
-  ctx.fillStyle = '#f3d36b'; ctx.fillRect(-10, -34, 20, 74); ctx.strokeRect(-10, -34, 20, 74);  // ribbon down
-  ctx.save(); ctx.translate(0, -34 - Math.max(0, Math.sin(t * 4)) * 8);                          // lid pops up
-  ctx.fillStyle = C.pinkDark; roundRect(-56, -18, 112, 22, 6); ctx.fill(); ctx.stroke();
-  ctx.fillStyle = '#f3d36b'; ctx.fillRect(-10, -18, 20, 22); ctx.strokeRect(-10, -18, 20, 22);
-  for (const sx of [-1, 1]) { ctx.beginPath(); ctx.ellipse(sx * 18, -26, 18, 10, sx * 0.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); } // bow
-  ctx.beginPath(); ctx.arc(0, -24, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-  ctx.restore();
-  text('?', 0, 6, 34, '#fffaf0', 'center', 'bold', C.ink);
-  ctx.restore();
-  // sparkles twinkling around
-  for (let i = 0; i < 6; i++) {
-    const a = i * 1.05 + t * 0.7, rr = 78 + Math.sin(t * 2 + i) * 10, tw = (Math.sin(t * 5 + i * 1.7) + 1) / 2;
-    sparkle(x + Math.cos(a) * rr, y + Math.sin(a) * rr * 0.9, 6 + tw * 8, i % 2 ? '#f3d36b' : '#fffaf0');
-  }
-  // starburst sticker
-  const pulse = 1 + Math.sin(t * 6) * 0.06;
-  ctx.save(); ctx.translate(x, y + 125); ctx.rotate(-0.08); ctx.scale(pulse, pulse);
-  ctx.fillStyle = '#f3d36b'; ctx.strokeStyle = C.ink; ctx.lineWidth = 3; ctx.beginPath();
-  for (let i = 0; i < 24; i++) { const a = i * Math.PI / 12, rr = i % 2 ? 50 : 62; ctx.lineTo(Math.cos(a) * rr * 1.7, Math.sin(a) * rr * 0.75); }
-  ctx.closePath(); ctx.fill(); ctx.stroke();
-  text('Secret club gift', 0, -10, 19, C.ink, 'center', 'bold');
-  text('for top snackers!', 0, 12, 17, C.redDark, 'center', 'bold');
-  ctx.restore();
-  ctx.restore();
-}
-
-// ---- Player name and the claim QR -------------------------------------------------------
-// The name is asked once per visit (kept for next time); the claim card's QR holds it with the apple count.
-let playerName = null;
+// ---- Player name and the claim QR (as in Sera's Apple Snack) ---------------------------------
 function askName() {
-  if (playerName) return;
-  if (window.GAME_CLOCK) { playerName = 'Tester'; return; } // a headless check: no dialog to answer
-  let last = ''; try { last = localStorage.getItem('seras-apple-snack-name') || ''; } catch (e) { /* ignore */ }
-  let n = null; try { n = window.prompt('Your name (for your club token):', last); } catch (e) { /* no dialogs */ }
-  playerName = (n || last || 'Player').trim().slice(0, 24) || 'Player';
-  try { localStorage.setItem('seras-apple-snack-name', playerName); } catch (e) { /* ignore */ }
-  down.clear(); hit.clear();
+  if (S.name) return;
+  if (CHECKED) { S.name = 'Tester'; return; }
+  let n = null; try { n = window.prompt('Your name (for your club token):', ''); } catch (e) { /* no dialogs */ }
+  S.name = (n || 'Player').trim().slice(0, 24) || 'Player';
+  down.clear(); hit.clear(); save();
 }
 // A small QR encoder: byte mode, error correction L, versions 1 to 5 (up to 106 bytes), mask 0.
 function qrMatrix(textIn) {
@@ -620,7 +803,7 @@ function qrMatrix(textIn) {
     if (x >= 0 && y >= 0 && x < size && y < size) set(x, y, d !== 2 && d !== 4);
   }
   if (v > 1) for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) set(size - 7 + dx, size - 7 + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
-  let r = 1 << 3; for (let i = 0; i < 10; i++) r = (r << 1) ^ ((r >>> 9) * 0x537); // level L (01), mask 0
+  let r = 1 << 3; for (let i = 0; i < 10; i++) r = (r << 1) ^ ((r >>> 9) * 0x537);
   const fb = ((1 << 3) << 10 | r) ^ 0x5412, bit = i => ((fb >>> i) & 1) === 1;
   for (let i = 0; i <= 5; i++) set(8, i, bit(i));
   set(8, 7, bit(6)); set(8, 8, bit(7)); set(7, 8, bit(8));
@@ -643,251 +826,152 @@ function qrMatrix(textIn) {
 const qrCache = {};
 function drawQR(textIn, x, y, s) {
   const m = qrCache[textIn] || (qrCache[textIn] = qrMatrix(textIn)), n = m.length, q = s / (n + 8);
-  ctx.fillStyle = '#ffffff'; roundRect(x, y, s, s, 10); ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = C.ink; ctx.stroke();
+  ctx.fillStyle = '#ffffff'; roundRect(x, y, s, s, 12); ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = C.ink; ctx.stroke();
   ctx.fillStyle = '#000000';
   for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (m[r][c]) ctx.fillRect(x + (c + 4) * q, y + (r + 4) * q, q + 0.3, q + 0.3);
 }
 
-// ---- Scenes ---------------------------------------------------------------------------
+// ---- Scenes -----------------------------------------------------------------------------
+let scene;
+function startGame() {
+  askName();
+  const away = Math.min(tune.away_cap, (Date.now() - S.lastSeen) / 1000);
+  T.awayGift = !CHECKED && S.totalApples > 0 && away >= tune.away_min ? Math.floor(away * tune.away_rate * baseTap()) : 0;
+  scene = T.awayGift > 0 ? 'away' : 'play';
+  sfx.ready();
+}
+function orchardUpdate(dt) {
+  T.t += dt; T.shake = Math.max(0, T.shake - dt); T.squash = Math.max(0, T.squash - dt);
+  T.basketWobble = Math.max(0, T.basketWobble - dt); T.frenzy = Math.max(0, T.frenzy - dt);
+  for (const k in T.flash) T.flash[k] = Math.max(0, T.flash[k] - dt);
+  if (T.disp > S.apples) T.disp = S.apples;
+  T.disp += (S.apples - T.disp) * Math.min(1, dt * 10); if (Math.abs(S.apples - T.disp) < 0.5) T.disp = S.apples;
+  // helper bursts auto-tap
+  for (const h of HELPERS) {
+    const b = T.bursts[h.id]; if (!b) continue;
+    b.left -= dt; b.acc += h.rate() * dt;
+    while (b.acc >= 1) { b.acc -= 1; const [x, y] = canopyPoint(); tapTree(x, y, true); }
+    if (b.left <= 0) delete T.bursts[h.id];
+  }
+  // golden apple
+  if (T.golden) { T.golden.life -= dt; if (T.golden.life <= 0) T.golden = null; }
+  else if (scene === 'play') { T.goldenIn -= dt; if (T.goldenIn <= 0) { T.golden = { x: 110 + rng() * (W - 220), y: 250 + rng() * 330, life: tune.golden_stay }; T.goldenIn = tune.golden_every_min + rng() * (tune.golden_every_max - tune.golden_every_min); sfx.golden(); } }
+  // fliers and pops
+  for (const f of T.fly) {
+    f.t += dt; if (f.t < 0) continue;
+    const p = Math.min(1, f.t / f.dur), e = 1 - Math.pow(1 - p, 2), ctrlY = Math.min(f.sy, BASKET[1]) - 120 - f.k * 80;
+    f.x = (1 - e) * (1 - e) * f.sx + 2 * (1 - e) * e * ((f.sx + BASKET[0]) / 2) + e * e * BASKET[0];
+    f.y = (1 - e) * (1 - e) * f.sy + 2 * (1 - e) * e * ctrlY + e * e * BASKET[1];
+    if (p >= 1) { f.done = true; T.basketWobble = 0.3; }
+  }
+  T.fly = T.fly.filter(f => !f.done).slice(-80);
+  for (const p of T.pops) { p.life -= dt; p.y -= 50 * dt; }
+  T.pops = T.pops.filter(p => p.life > 0).slice(-30);
+  T.parts = updateShards(T.parts, dt).slice(-80);
+  if (T.toast) { T.toast.life -= dt; if (T.toast.life <= 0) T.toast = null; }
+}
+let saveTimer = 0;
 const scenes = {
-  figures: {
-    update(dt) { state.t += dt; },
-    draw() {
-      clear(C.bg);
-      text('Figures', W / 2, 50, 36, C.ink);
-      // Sera in an S-curve
-      const pts = []; for (let i = 0; i < 16; i++) { const t = i / 15; pts.push([520 - t * 380, 260 + Math.sin(t * Math.PI * 2) * 70]); }
-      drawSera(pts, 0, 0);
-      text('Sera', 330, 380, 26, C.ink);
-      face(900, 250, 220);
-      text('Sera (title and game over)', 900, 380, 22, C.ink);
-      const stages = [[[false, false, false, false], 'Apple'], [[false, false, true, false], '1 bite'],
-        [[false, false, true, true], '2 bites'], [[true, false, true, true], '3 bites'], [[true, true, false, true, false, false, true, false, false], 'big apple, 4 bites']];
-      stages.forEach(([e, name], i) => { const x = 200 + i * 220; drawAppleAt(x, 530, e, e.length > 4 ? 0.85 : 1.2); text(name, x, 660, 24, C.ink); });
-    },
-  },
   title: {
-    update(dt) {
-      state.t += dt;
-      if (pressed('Enter') || pressed('Space')) { askName(); reset(); scene = 'play'; sfx.start(); }
-    },
-    draw() {
-      drawGarden();
-      ctx.fillStyle = 'rgba(243,233,210,0.55)'; ctx.fillRect(0, 0, W, H);
-      card(760, 600);
-      face(W / 2, 185, 230, Math.sin(state.t * 2) * 0.05);
-      text(TITLE, W / 2, 345, 62, C.green, 'center', 'bold', C.ink);
-      text('Eat the apple one bite at a time. Every bite makes Sera longer.', W / 2, 395, 22, C.ink, 'center', 'normal');
-      CONTROLS.forEach((c, i) => text(c, W / 2, 440 + i * 32, 21, '#7a5546', 'center', 'normal'));
-      const blink = 0.75 + Math.sin(state.t * 5) * 0.25;
-      ctx.save(); ctx.globalAlpha = blink; text('Press Space to start', W / 2, 565, 34, C.pink, 'center', 'bold', C.ink); ctx.restore();
-      if (best > 0) text(`Best: ${best}`, W / 2, 610, 20, C.ink, 'center', 'bold');
-      drawGiftTeaser(1150, 400, state.t);
-    },
+    update(dt) { T.t += dt; if (pressed('Space') || pressed('Enter')) startGame(); },
+    draw: drawTitle,
   },
   play: {
+    down(x, y) {
+      if (T.golden && Math.hypot(x - T.golden.x, y - T.golden.y) < 75) {
+        T.frenzy = tune.frenzy_time; T.golden = null; sfx.golden(); buzz(40);
+        T.pops.push({ x, y: y - 30, s: `FRENZY x${tune.frenzy_mult}!`, life: 1.6, c: C.goldDark, size: 44 });
+        events.push({ type: 'golden' }); return true;
+      }
+      if (x >= TREE.x && x <= TREE.x + TREE.w && y >= TREE.y + 20 && y <= TREE.y + TREE.h) { tapTree(x, y); return true; }
+      return false;
+    },
+    update(dt) {
+      orchardUpdate(dt);
+      if (pressed('Space')) { const [x, y] = canopyPoint(); tapTree(x, y); }
+      if (pressed('KeyR') || pressed('Enter')) { if (S.appetite >= appetiteNeed()) startRun(); }
+      if (pressed('KeyC') && checkupReady()) scene = 'checkup';
+      if (pressed('Tab') || pressed('KeyH')) T.tab = T.tab === 'up' ? 'help' : 'up';
+      for (let i = 1; i <= 5; i++) if (pressed('Digit' + i)) {
+        const list = (T.tab === 'up' ? UPGRADES : HELPERS).filter(x => x.loop <= S.loop);
+        const it = list[i - 1]; if (it) T.tab === 'up' ? buyUpgrade(it) : buyHelper(it);
+      }
+      if (checkupReady() && !T.checkupPinged) { T.checkupPinged = true; sfx.ready(); }
+      if (!checkupReady()) T.checkupPinged = false;
+      saveTimer += dt; if (saveTimer > 5) { saveTimer = 0; save(); }
+    },
+    draw: drawOrchard,
+  },
+  run: {
     update(dt) {
       if (pressed('KeyP') || pressed('Escape')) { scene = 'pause'; return; }
-      state.t += dt; updateFx(dt);
-      for (const k in KEYMAP) if (pressed(k) && state.queue.length < 3) state.queue.push(KEYMAP[k]);
-      if (state.chase > 0) { // the finished-apple chase: play waits, Space skips it
-        state.chaseT += dt; state.chase -= dt;
-        if (state.chaseT > tune.chase_skip_lock && (pressed('Space') || pressed('Enter'))) state.chase = 0;
-        if (state.chase <= 0 && state.scene === 'revive') { state.chase = 0; revive(); }
-        else if (state.chase <= 0 && state.sceneQueue.length) startScene(state.sceneQueue.shift());
-        else if (state.chase <= 0) { state.chase = 0; state.ready = tune.ready_time; state.queue = state.queue.slice(-1); }
+      orchardUpdate(dt); // helper bursts finish while you run
+      R.t += dt;
+      for (const k in KEYMAP) if (pressed(k)) queueTurn(KEYMAP[k]);
+      R.parts = updateShards(R.parts, dt);
+      for (const p of R.pops) { p.life -= dt; p.y -= 40 * dt; } R.pops = R.pops.filter(p => p.life > 0);
+      for (const r of R.rings) r.life -= dt; R.rings = R.rings.filter(r => r.life > 0);
+      if (R.banner) { R.banner.life -= dt; if (R.banner.life <= 0) R.banner = null; }
+      R.shake = Math.max(0, R.shake - dt); R.chomp = Math.max(0, R.chomp - dt);
+      if (R.revive > 0) { R.revive -= dt; if (R.revive <= 0) revive(); return; }
+      if (R.dead > 0) {
+        R.dead += dt;
+        if (R.dead >= tune.crash_delay) { if (R.lives > 0) { R.lives--; R.revive = tune.revive_time; sfx.water(); } else endRun(); }
         return;
       }
-      if (state.dead > 0) {
-        state.dead += dt;
-        if (state.dead >= tune.crash_delay) {
-          if (state.lives > 0) { state.lives--; startScene('revive'); } else finishRun(false);
-        }
-        return;
-      }
-      // the head swings smoothly toward where Sera is going
-      const target = angleOf(state.queue.length && state.ready > 0 ? state.queue[0] : state.dir);
-      let da = target - state.headAngle; da = Math.atan2(Math.sin(da), Math.cos(da));
-      state.headAngle += da * Math.min(1, tune.head_turn_rate * dt);
-      if (state.ready > 0) { state.ready -= dt; return; }
-      state.moveT += dt;
-      const interval = 1 / speed();
-      if (state.moveT >= interval) { state.moveT -= interval; moveSnake(); }
+      const target = angleOf(R.queue.length && R.ready > 0 ? R.queue[0] : R.dir);
+      let da = target - R.headAngle; da = Math.atan2(Math.sin(da), Math.cos(da)); R.headAngle += da * Math.min(1, 22 * dt);
+      if (R.ready > 0) { R.ready -= dt; return; }
+      R.moveT += dt;
+      const interval = 1 / runSpeed();
+      if (R.moveT >= interval) { R.moveT -= interval; moveSnake(); }
     },
-    draw() { drawPlayfield(); },
+    draw: drawRun,
   },
   pause: {
-    update() { if (pressed('KeyP') || pressed('Escape') || pressed('Space')) scene = 'play'; },
+    update() { if (pressed('KeyP') || pressed('Escape') || pressed('Space')) scene = 'run'; },
     draw() {
-      drawPlayfield(); card(460, 200);
-      text('Paused', W / 2, H / 2 - 30, 52, C.green, 'center', 'bold', C.ink);
-      text('P or Space to carry on', W / 2, H / 2 + 40, 24, C.ink, 'center', 'normal');
+      drawRun(); BTN = []; dim(0.7);
+      panel(110, 470, W - 220, 300, 30, C.paper);
+      text('Paused', W / 2, 540, 56, C.green, 'center', 'bold', C.ink);
+      bigButton('resume', 'Resume', 170, 610, W - 340, 100, C.green, () => { scene = 'run'; });
     },
   },
-  over: {
-    update(dt) {
-      state.t += dt; state.overT += dt; updateFx(dt);
-      if (state.overT > tune.over_lock && (pressed('Space') || pressed('Enter') || pressed('KeyR'))) {
-        if (state.claim) { state.claim = null; state.overT = 0; sfx.water(); } else { reset(); scene = 'play'; sfx.start(); }
-      }
-    },
-    draw() { drawPlayfield(); if (state.claim) drawAward(state.claim, false); else waterCard(); },
+  harvest: {
+    update(dt) { orchardUpdate(dt); R.t += dt; R.parts = updateShards(R.parts, dt); if (pressed('Space') || pressed('Enter')) collectHarvest(); },
+    draw: drawHarvest,
   },
-  results: {
-    update(dt) {
-      state.t += dt; state.overT += dt; updateFx(dt);
-      if (state.overT > tune.over_lock && (pressed('Space') || pressed('Enter'))) {
-        if (state.claim) { state.claim = null; state.overT = 0; } else { reset(); scene = 'play'; sfx.start(); }
-      }
+  claim: {
+    update(dt) { orchardUpdate(dt); R.t += dt; if (pressed('Space') || pressed('Enter')) scene = 'harvest'; },
+    draw: drawClaim,
+  },
+  checkup: {
+    update(dt) { orchardUpdate(dt); if (pressed('Enter') || pressed('Space')) doCheckup(); if (pressed('Escape')) scene = 'play'; },
+    draw: drawCheckup,
+  },
+  unlock: {
+    update(dt) { orchardUpdate(dt); if (pressed('Enter') || pressed('Space')) scene = 'play'; },
+    draw: drawUnlock,
+  },
+  away: {
+    update(dt) { orchardUpdate(dt); if (pressed('Enter') || pressed('Space')) { gain(T.awayGift); scene = 'play'; } },
+    draw: drawAway,
+  },
+  figures: {
+    update(dt) { T.t += dt; },
+    draw() {
+      BTN = []; clear('#f3e9d2');
+      text('Figures', W / 2, 40, 34, C.ink);
+      const items = [['tree', 'Tree'], ['tree-shake', 'Tree (tap)'], ['snacklet', 'Snacklet'], ['snacklet-spin', 'Snacklet (busy)'], ['carus-basket', 'Carus'], ['apple-cart', 'Apple Cart'],
+        ['golden-apple', 'Golden apple'], ['basket', 'Basket'], ['vitamin', 'Vitamin'], ['up-bites', 'Bigger Bites'], ['up-juicy', 'Juicier Runs'], ['up-slow', 'Slow Start'],
+        ['up-life', 'Extra Life'], ['token-silver', 'Silver token'], ['token-gold', 'Gold token'], ['sera-face', 'Sera']];
+      items.forEach(([k, name], i) => { const cx = 110 + (i % 4) * 167, cy = 150 + Math.floor(i / 4) * 200; picC(k, cx, cy, 140, 140); fitText(name, cx, cy + 88, 20, 160, C.ink); });
+      const pts = []; for (let i = 0; i < 12; i++) { const t = i / 11; pts.push([600 - t * 480, 1000 + Math.sin(t * Math.PI * 2) * 50]); }
+      drawSera(pts, 0, 0); text('Sera (runs)', 360, 1090, 22, C.ink);
+      [[false, false, false, false], [false, false, true, true], [true, false, true, true, false, false, true, true, false]].forEach((e, i) => drawAppleAt(150 + i * 210, 1190, e, e.length > 4 ? 0.6 : 0.85));
     },
-    draw() { drawPlayfield(); if (state.claim) { drawAward(state.claim, false); return; } endCard(state.gained || `Score ${state.score}`); },
   },
 };
-// Sera chases Carus across the board after a finished apple, with the joke above.
-function drawChase() {
-  const p = state.chaseT / tune.chase_time;
-  ctx.save();
-  ctx.fillStyle = `rgba(243,233,210,${Math.min(0.55, p * 4)})`; ctx.fillRect(0, 0, W, H);
-  // joke banner
-  const pop = Math.min(1, state.chaseT / 0.25), bs = 0.85 + 0.15 * pop;
-  ctx.save(); ctx.translate(W / 2, BY + 70); ctx.scale(bs, bs); ctx.globalAlpha = pop;
-  ctx.fillStyle = 'rgba(90,53,39,0.2)'; roundRect(-454, -34, 920, 78, 26); ctx.fill();
-  ctx.fillStyle = '#fffaf0'; roundRect(-460, -40, 920, 78, 26); ctx.fill();
-  ctx.lineWidth = 4; ctx.strokeStyle = C.ink; ctx.stroke();
-  text(JOKE, 0, 0, 30, C.ink, 'center', 'bold');
-  ctx.restore();
-  // the run: Sera after Carus, left to right, with little hops and dust
-  if (ready(IMG.chase)) {
-    const h = 330, w = h * IMG.chase.naturalWidth / IMG.chase.naturalHeight;
-    const x = -w + p * (W + w * 1.05), hop = Math.abs(Math.sin(state.chaseT * 15)) * 12;
-    const y = BY + ROWS * CELL / 2 + 60 - hop;
-    ctx.fillStyle = 'rgba(90,53,39,0.15)';
-    ctx.beginPath(); ctx.ellipse(x + w / 2, y + h * 0.46 + hop, w * 0.42, 16, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.drawImage(IMG.chase, x, y - h / 2, w, h);
-  }
-  if (state.chaseT > tune.chase_skip_lock) text('Space to skip', W / 2, BY + ROWS * CELL - 24, 18, '#7a5546', 'center', 'normal');
-  ctx.restore();
-}
-
-// A comic panel scene (the X-ray, the heart check): the picture carries its own words.
-function drawPanel() {
-  const im = IMG[state.scene], t = state.chaseT, left = state.chase;
-  const a = Math.min(1, t / 0.25, left / 0.25);
-  ctx.save();
-  ctx.fillStyle = `rgba(243,233,210,${0.75 * a})`; ctx.fillRect(0, 0, W, H);
-  if (ready(im)) {
-    const h = 560, w = h * im.naturalWidth / im.naturalHeight, s = 0.9 + 0.1 * Math.min(1, t / 0.25);
-    ctx.globalAlpha = a; ctx.translate(W / 2, H / 2 - 4); ctx.scale(s, s); ctx.rotate(-0.012);
-    ctx.fillStyle = 'rgba(90,53,39,0.22)'; roundRect(-w / 2 - 4, -h / 2 + 4, w + 20, h + 20, 18); ctx.fill();
-    ctx.fillStyle = '#fffaf0'; roundRect(-w / 2 - 10, -h / 2 - 10, w + 20, h + 20, 18); ctx.fill();
-    ctx.lineWidth = 4; ctx.strokeStyle = C.ink; ctx.stroke();
-    ctx.drawImage(im, -w / 2, -h / 2, w, h);
-  }
-  ctx.restore();
-  ctx.save(); ctx.globalAlpha = a;
-  if (t > tune.chase_skip_lock) text('Space to carry on', W / 2, H - 22, 18, '#7a5546', 'center', 'normal');
-  ctx.restore();
-}
-
-// A token card: the silver or gold Sera with a shine sweeping across, her tier and name.
-// live: shown mid-run when earned; otherwise it is the claim card at the end of the run.
-function drawAward(tier, live) {
-  const T = TIERS[tier], im = IMG[tier], t = live ? state.chaseT : state.overT;
-  const a = live ? Math.min(1, t / 0.25, state.chase / 0.25) : 1;
-  ctx.save(); ctx.globalAlpha = a;
-  ctx.fillStyle = 'rgba(243,233,210,0.8)'; ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = 'rgba(90,53,39,0.2)'; roundRect(W / 2 - 400 + 6, 70 + 10, 800, 580, 30); ctx.fill();
-  ctx.fillStyle = T.light; roundRect(W / 2 - 400, 70, 800, 580, 30); ctx.fill();
-  ctx.lineWidth = 6; ctx.strokeStyle = T.color; ctx.stroke();
-  ctx.lineWidth = 2.5; ctx.strokeStyle = C.ink; roundRect(W / 2 - 388, 82, 776, 556, 24); ctx.stroke();
-  text(live ? 'Token earned!' : 'You earned a club token!', W / 2, 118, 30, C.ink, 'center', 'bold');
-  // rays behind the token
-  const cx0 = W / 2, cy0 = 300;
-  ctx.save(); ctx.translate(cx0, cy0); ctx.rotate(state.t * 0.4); ctx.fillStyle = T.color; ctx.globalAlpha = a * 0.18;
-  for (let i = 0; i < 12; i++) { ctx.rotate(Math.PI / 6); ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-22, -190); ctx.lineTo(22, -190); ctx.closePath(); ctx.fill(); }
-  ctx.restore();
-  if (ready(im)) {
-    const s = 360 * (0.9 + 0.1 * Math.min(1, t / 0.3)) + Math.sin(state.t * 3) * 4;
-    const oc = shineCanvas(im, t);
-    ctx.drawImage(oc, cx0 - s / 2, cy0 - s / 2 - 10, s, s);
-  }
-  text(T.title, W / 2, 470, 26, T.color, 'center', 'bold', C.ink);
-  text(T.name, W / 2, 520, 52, '#fffaf0', 'center', 'bold', C.ink);
-  if (live) {
-    const life = state.apples === tune.extra_life_at;
-    text(life ? 'Bonus: an extra life! Claim the token at the end of your run.' : 'Keep it up! Claim it at the end of your run.', W / 2, 580, 21, life ? C.redDark : '#7a5546', 'center', life ? 'bold' : 'normal');
-    if (t > tune.chase_skip_lock) text('Space to carry on', W / 2, 615, 18, '#7a5546', 'center', 'normal');
-  } else {
-    text('Show this screen to a club member to claim your token.', W / 2, 580, 22, C.ink, 'center', 'bold');
-    drawQR(`${playerName} | ${state.apples} apples | pizza`, 870, 150, 150);
-    text(playerName, 945, 318, 18, C.ink, 'center', 'bold');
-    if (state.overT > tune.over_lock) text('Space to continue', W / 2, 618, 20, C.pinkDark, 'center', 'bold');
-  }
-  ctx.restore();
-}
-// The token picture with a light streak passing over it (only where the picture is).
-const shineC = document.createElement('canvas'); shineC.width = shineC.height = 512;
-function shineCanvas(im, t) {
-  const g = shineC.getContext('2d'), S = 512;
-  g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, S, S); g.drawImage(im, 0, 0, S, S);
-  const p = ((t * 0.6) % 1.6) - 0.3, x = p * S * 1.4 - S * 0.2;
-  g.globalCompositeOperation = 'source-atop';
-  const gr = g.createLinearGradient(x - 45, 0, x + 45, 0); // a narrow band, slanted by the transform below
-  gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(0.5, 'rgba(255,255,255,0.6)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
-  g.save(); g.setTransform(1, 0, -0.35, 1, S * 0.18, 0); g.fillStyle = gr; g.fillRect(-S, 0, S * 3, S); g.restore();
-  return shineC;
-}
-
-// The extra life used: Carus rushes in with water, and Sera carries on.
-function drawRevive() {
-  const t = state.chaseT, a = Math.min(1, t / 0.2, state.chase / 0.2);
-  ctx.save(); ctx.globalAlpha = a;
-  ctx.fillStyle = 'rgba(243,233,210,0.7)'; ctx.fillRect(0, 0, W, H);
-  card(620, 420);
-  if (ready(IMG.water)) {
-    const h = 260, w = h * 1740 / 1820, slide = Math.max(0, 1 - t / 0.35) * 200;
-    ctx.drawImage(IMG.water, 60, 60, 1740, 1820, W / 2 - w / 2 + slide, H / 2 - 175 + Math.sin(state.t * 3) * 3, w, h);
-  }
-  text('Carus to the rescue!', W / 2, H / 2 + 112, 36, C.pink, 'center', 'bold', C.ink);
-  ctx.save(); ctx.translate(-70, 0); heart(W / 2 - 100, H / 2 + 162, 13); ctx.restore();
-  text('Extra life used', W / 2 + 10, H / 2 + 162, 22, C.ink, 'center', 'bold');
-  ctx.restore();
-}
-
-// Game over after a crash: Carus brings dizzy Sera a glass of water.
-function waterCard() {
-  card(860, 480);
-  const L = W / 2 - 225, R = W / 2 + 195;
-  if (ready(IMG.water)) {
-    const sh = 1820, sw = 1740, h = 390, w = h * sw / sh, bob = Math.sin(state.t * 2.5) * 4;
-    ctx.drawImage(IMG.water, 60, 60, sw, sh, L - w / 2, H / 2 - h / 2 + bob, w, h);
-  }
-  text('Ouch!', R, H / 2 - 170, 52, C.pink, 'center', 'bold', C.ink);
-  text(`Sera bumped ${state.cause}.`, R, H / 2 - 115, 24, C.ink, 'center', 'bold');
-  text('Carus brings her some water.', R, H / 2 - 82, 21, '#7a5546', 'center', 'normal');
-  text(`${state.score}`, R, H / 2 - 5, 64, C.green, 'center', 'bold', C.ink);
-  text(`${state.apples} apple${state.apples === 1 ? '' : 's'} · ${state.bites} bites · best ${best}`, R, H / 2 + 55, 20, '#7a5546', 'center', 'normal');
-  if (state.newBest) {
-    ctx.save(); ctx.translate(R + 150, H / 2 - 30); ctx.rotate(-0.18 + Math.sin(state.t * 4) * 0.04);
-    ctx.fillStyle = C.pink; roundRect(-64, -20, 128, 40, 14); ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = C.ink; ctx.stroke();
-    text('New best!', 0, 1, 21, '#fffaf0', 'center', 'bold'); ctx.restore();
-  }
-  if (state.overT > tune.over_lock) text('Space to play again', R, H / 2 + 150, 30, C.pink, 'center', 'bold', C.ink);
-}
-
-function endCard(headline) {
-  card(640, 470);
-  face(W / 2, H / 2 - 130, 170, Math.sin(state.t * 3) * 0.06);
-  text(headline, W / 2, H / 2 - 20, 34, C.ink);
-  text(`${state.score}`, W / 2, H / 2 + 45, 64, C.green, 'center', 'bold', C.ink);
-  text(`${state.apples} apple${state.apples === 1 ? '' : 's'} · ${state.bites} bites · best ${best}`, W / 2, H / 2 + 100, 22, '#7a5546', 'center', 'normal');
-  if (state.newBest) {
-    ctx.save(); ctx.translate(W / 2 + 200, H / 2 + 30); ctx.rotate(-0.18 + Math.sin(state.t * 4) * 0.04);
-    ctx.fillStyle = C.pink; roundRect(-74, -22, 148, 44, 14); ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = C.ink; ctx.stroke();
-    text('New best!', 0, 1, 24, '#fffaf0', 'center', 'bold'); ctx.restore();
-  }
-  if (state.overT > tune.over_lock) text('Press Space to play again', W / 2, H / 2 + 170, 28, C.pink, 'center', 'bold', C.ink);
-}
 
 // ---- Loop: fixed step, frame time clamped ---------------------------------------------
 function step() {
@@ -902,27 +986,22 @@ function tick() {
   ALPHA = acc / STEP;
   drawFrame();
 }
-function drawFrame() {
-  scenes[scene].draw();
-  if (muted) text('muted', W - 20, H - 18, 16, C.ink, 'right', 'normal');
-}
+function drawFrame() { scenes[scene].draw(); }
 function frame() { tick(); requestAnimationFrame(frame); }
 function timer() { if (document.visibilityState === 'visible' && clock.now() - last > 0.1) tick(); }
 
 // ---- What a check can read and drive (?manual=1 stops the loop; players never see it) ----
 window.game = {
   get scene() { return scene; },
-  get state() { return state; },
+  get state() { return { apples: Math.floor(S.apples), loopApples: Math.floor(S.loopApples), loop: S.loop, vitamins: S.vitamins, up: S.up, helpers: S.helpers, appetite: S.appetite, runs: S.runs, run: R && { apples: R.apples, bites: R.bites, harvest: Math.floor(R.harvest), dir: R.dir, head: R.body[0], apple: R.apple && [R.apple.x, R.apple.y, R.apple.n], lives: R.lives, queue: R.queue.slice(), ready: +R.ready.toFixed(2) } }; },
   press(code) { hit.add(code); },
   hold(code, on) { on ? down.add(code) : down.delete(code); },
   get events() { return events; },
-  step(n = 1, draw = true, alpha = 1) {
-    for (let i = 0; i < n; i++) step();
-    if (draw) { ALPHA = alpha; drawFrame(); }
-  },
+  step(n = 1, draw = true, alpha = 1) { for (let i = 0; i < n; i++) step(); if (draw) { ALPHA = alpha; drawFrame(); } },
 };
 
-reset();
+seed = Number(params.get('seed')) || CONFIG.seed;
+resetOrchardFx();
 scene = params.get('scene') || 'title';
 last = clock.now();
 if (params.get('manual') === '1') drawFrame();
