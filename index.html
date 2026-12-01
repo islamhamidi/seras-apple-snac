@@ -747,6 +747,11 @@ function drawTitle() {
   if (S.totalApples > 0) text(`Welcome back${S.name ? ', ' + S.name : ''}!  Loop ${S.loop}`, W / 2, 970, 26, C.ink, 'center', 'bold', C.paper);
   text('Swipe in runs · tap everything else', W / 2, 1200, 22, C.ink, 'center', 'normal', C.paper);
   button('start', 0, 0, W, H, startGame);
+  // thanks to the artist: a tappable credit that opens her Instagram
+  panel(130, 1048, W - 260, 92, 28, C.paper, C.pink, 4);
+  text('Art by @rine._.ishere', W / 2, 1084, 30, C.pinkDark, 'center', 'bold');
+  text('thank you! · tap to visit', W / 2, 1118, 20, C.soft, 'center', 'normal');
+  button('artist', 130, 1048, W - 260, 92, () => window.open('https://www.instagram.com/rine._.ishere/', '_blank', 'noopener'));
 }
 function drawHarvest() {
   BTN = []; drawRun(); BTN = []; dim(0.8);
