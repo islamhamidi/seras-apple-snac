@@ -110,7 +110,7 @@ const SAVE_KEY = 'seras-orchard-save-v1';
 function freshSave() {
   return { apples: 0, loopApples: 0, totalApples: 0, vitamins: 0, loop: 1,
     up: { bites: 0, juicy: 0, slow: 0, life: 0, help: 0 }, helpers: { snacklet: 0, carus: 0, cart: 0 },
-    appetite: 0, firstRun: true, taps: 0, runs: 0, bestRun: 0, name: '', lastSeen: Date.now(), seenLoop: 1 };
+    appetite: 0, firstRun: true, taps: 0, runs: 0, bestRun: 0, name: '', ctrl: 'arrows', lastSeen: Date.now(), seenLoop: 1 };
 }
 let S = freshSave();
 if (!CHECKED && params.get('reset') !== '1') {
@@ -195,7 +195,12 @@ function btnAt(x, y) { for (let i = BTN.length - 1; i >= 0; i--) { const b = BTN
 canvas.addEventListener('pointerdown', e => {
   e.preventDefault(); startAudio(); touched = true;
   const [x, y] = toLogical(e);
-  if (scene === 'run') { swipes.set(e.pointerId, { x: e.clientX, y: e.clientY, last: null }); const b = btnAt(x, y); if (b) pressBtn = b.id; return; }
+  if (scene === 'run') {
+    const b = btnAt(x, y); if (b) { pressBtn = b.id; return; }
+    if (S.ctrl === 'arrows') { const d = arrowAt(x, y); if (d) { queueTurn(d); ctrlFx(d); } return; }
+    if (S.ctrl === 'sides') { if (y > 130) { const d = turnFrom(x < W / 2 ? -1 : 1); if (d) { queueTurn(d); ctrlFx(x < W / 2 ? 'ccw' : 'cw'); } } return; }
+    swipes.set(e.pointerId, { x: e.clientX, y: e.clientY, last: null }); return;
+  }
   if (scenes[scene].down && scenes[scene].down(x, y)) return; // the tree, the golden apple
   const b = btnAt(x, y); pressBtn = b ? b.id : null;
 });
@@ -325,6 +330,48 @@ function queueTurn(d) {
   const [lx, ly] = DIRS[last], [nx, ny] = DIRS[d];
   if (d === last || (lx === -nx && ly === -ny) || R.queue.length >= 2) return;
   R.queue.push(d);
+}
+// ---- Touch control modes: swipe, arrows (two thumb pads), sides (tap left/right half to turn)
+const CTRL = ['arrows', 'sides', 'swipe'], CTRL_NAME = { arrows: 'Arrows', sides: 'Tap sides', swipe: 'Swipe' };
+const ROT = ['up', 'right', 'down', 'left'];
+function turnFrom(s) { if (!R || R.dead) return null; const last = R.queue.length ? R.queue[R.queue.length - 1] : R.dir; return ROT[(ROT.indexOf(last) + s + 4) % 4]; }
+// pad centres: left/right for the left thumb, up/down for the right thumb (bottom corners)
+const PADS = { left: [95, 1150], right: [255, 1150], up: [625, 990], down: [625, 1150] };
+function arrowAt(x, y) { // generous zones: the whole bottom-left / bottom-right area
+  if (y < 860) return null;
+  if (x < W / 2) return x < 175 ? 'left' : 'right';
+  return y < 1070 ? 'up' : 'down';
+}
+function ctrlFx(k) { if (R) { R.ctrlFx = k; R.ctrlFxT = 0.15; } buzz(8); }
+let ARROW_IMG = null; // drawn once, then only blitted each frame
+function arrowSprite() {
+  if (ARROW_IMG) return ARROW_IMG;
+  const c = document.createElement('canvas'); c.width = c.height = 140; const g = c.getContext('2d');
+  g.fillStyle = '#fffaf0'; g.strokeStyle = '#4a3428'; g.lineWidth = 5;
+  g.beginPath(); g.arc(70, 70, 64, 0, Math.PI * 2); g.fill(); g.stroke();
+  g.fillStyle = '#4a3428'; g.beginPath(); g.moveTo(70, 32); g.lineTo(106, 84); g.lineTo(34, 84); g.closePath(); g.fill();
+  return ARROW_IMG = c;
+}
+function drawControls() {
+  if (S.ctrl === 'arrows') {
+    const img = arrowSprite();
+    for (const d in PADS) {
+      const [cx, cy] = PADS[d], on = R.ctrlFx === d && R.ctrlFxT > 0;
+      ctx.save(); ctx.globalAlpha = on ? 0.8 : 0.32; ctx.translate(cx, cy); ctx.rotate(angleOf(d) + Math.PI / 2);
+      const s = on ? 0.92 : 1; ctx.drawImage(img, -70 * s, -70 * s, 140 * s, 140 * s); ctx.restore();
+    }
+  } else if (S.ctrl === 'sides') {
+    for (const k of ['ccw', 'cw']) {
+      const on = R.ctrlFx === k && R.ctrlFxT > 0;
+      if (on) { ctx.fillStyle = 'rgba(222,139,181,0.18)'; ctx.fillRect(k === 'ccw' ? 0 : W / 2, 130, W / 2, H - 130); }
+      ctx.save(); ctx.globalAlpha = on ? 0.85 : 0.4; ctx.strokeStyle = C.ink; ctx.lineWidth = 11; ctx.lineCap = 'round';
+      const cx = k === 'ccw' ? 90 : W - 90, cy = 1180, dir = k === 'ccw' ? -1 : 1;
+      ctx.fillStyle = '#fffaf0'; ctx.beginPath(); ctx.arc(cx, cy, 62, 0, Math.PI * 2); ctx.fill(); ctx.lineWidth = 5; ctx.stroke(); ctx.lineWidth = 11;
+      ctx.beginPath(); ctx.arc(cx, cy, 34, -Math.PI / 2 - dir * 0.3, Math.PI * (dir > 0 ? 1 : 0), dir < 0); ctx.stroke();
+      ctx.translate(cx + dir * 34 * Math.sin(0.3), cy - 34 * Math.cos(0.3)); ctx.fillStyle = C.ink;
+      ctx.beginPath(); ctx.moveTo(dir * 16, 0); ctx.lineTo(-dir * 6, -14); ctx.lineTo(-dir * 6, 14); ctx.closePath(); ctx.fill(); ctx.restore();
+    }
+  }
 }
 function occupied(x, y) { return R.body.some(p => p[0] === x && p[1] === y); }
 function spawnApple(n = 2) {
@@ -535,7 +582,9 @@ function drawRun() {
   button('pause', W - 110, 18, 94, 94, () => { scene = 'pause'; });
   // bottom hint
   const hy = R.by + bh + 40;
-  if (R.t < 6 || S.runs <= 2) text('Swipe anywhere to steer', W / 2, hy + 10, 26, C.ink, 'center', 'bold', C.paper);
+  if (R.t < 4) text({ swipe: 'Swipe anywhere to steer', arrows: 'Tap the arrows', sides: 'Tap left or right to turn' }[S.ctrl], W / 2, S.ctrl === 'swipe' ? hy + 10 : 770, 26, C.ink, 'center', 'bold', C.paper);
+  if (R.t < 4 && S.runs <= 3) text('Change controls in pause (top right)', W / 2, S.ctrl === 'swipe' ? hy + 44 : 735, 22, C.pinkDark, 'center', 'bold', C.paper);
+  if (!R.dead && R.revive <= 0) drawControls();
   if (R.ready > 0 && !R.dead && R.revive <= 0) text('Go!', W / 2, R.by + bh / 2, 96, C.pink, 'center', 'bold', C.ink);
   if (R.banner) { ctx.save(); ctx.globalAlpha = Math.min(1, R.banner.life / 0.4); panel(90, 220, W - 180, 80, 24, C.paper, R.banner.c, 5); text(R.banner.s, W / 2, 260, 34, R.banner.c, 'center', 'bold', C.ink); ctx.restore(); }
   if (R.revive > 0) {
@@ -912,6 +961,7 @@ const scenes = {
       for (const p of R.pops) { p.life -= dt; p.y -= 40 * dt; } R.pops = R.pops.filter(p => p.life > 0);
       for (const r of R.rings) r.life -= dt; R.rings = R.rings.filter(r => r.life > 0);
       if (R.banner) { R.banner.life -= dt; if (R.banner.life <= 0) R.banner = null; }
+      R.ctrlFxT = Math.max(0, (R.ctrlFxT || 0) - dt);
       R.shake = Math.max(0, R.shake - dt); R.chomp = Math.max(0, R.chomp - dt);
       if (R.revive > 0) { R.revive -= dt; if (R.revive <= 0) revive(); return; }
       if (R.dead > 0) {
@@ -932,9 +982,11 @@ const scenes = {
     update() { if (pressed('KeyP') || pressed('Escape') || pressed('Space')) scene = 'run'; },
     draw() {
       drawRun(); BTN = []; dim(0.7);
-      panel(110, 470, W - 220, 300, 30, C.paper);
-      text('Paused', W / 2, 540, 56, C.green, 'center', 'bold', C.ink);
-      bigButton('resume', 'Resume', 170, 610, W - 340, 100, C.green, () => { scene = 'run'; });
+      panel(110, 420, W - 220, 440, 30, C.paper);
+      text('Paused', W / 2, 490, 56, C.green, 'center', 'bold', C.ink);
+      bigButton('resume', 'Resume', 170, 560, W - 340, 100, C.green, () => { scene = 'run'; });
+      text('Controls', W / 2, 712, 26, C.pinkDark, 'center', 'bold');
+      bigButton('ctrl', CTRL_NAME[S.ctrl], 170, 735, W - 340, 90, C.pink, () => { S.ctrl = CTRL[(CTRL.indexOf(S.ctrl) + 1) % CTRL.length]; swipes.clear(); save(); });
     },
   },
   harvest: {
