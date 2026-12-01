@@ -20,7 +20,7 @@ window.CONFIG = {
   juicy_cost: { value: 150, min: 1, max: 5000, step: 5 },        // Juicier Runs first price
   juicy_max_level: { value: 5, min: 1, max: 50, step: 1 },       // Juicier Runs levels at most
   juicy_growth: { value: 1.6, min: 1.02, max: 3, step: 0.01 },   // Juicier Runs price growth
-  slow_cost: { value: 400, min: 1, max: 50000, step: 10 },       // Slow Start first price (loop 2)
+  slow_cost: { value: 400, min: 1, max: 50000, step: 10 },       // Steady Pace first price (loop 2)
   life_cost: { value: 1500, min: 1, max: 100000, step: 50 },     // Extra Life first price (loop 2)
   life_growth: { value: 6, min: 1.5, max: 20, step: 0.5 },       // Extra Life price growth (it is strong)
   help_cost: { value: 5000, min: 1, max: 500000, step: 100 },    // Longer Help first price (loop 3)
@@ -56,8 +56,8 @@ window.CONFIG = {
   start_speed: { value: 6, min: 2, max: 14, step: 0.5 },         // cells per second at the start
   speed_per_apple: { value: 0.35, min: 0, max: 2, step: 0.05 },  // cells per second added per whole apple
   max_speed: { value: 12, min: 4, max: 25, step: 0.5 },          // cells per second, the cap
-  slow_per_level: { value: 0.5, min: 0.1, max: 2, step: 0.1 },   // Slow Start: start speed taken off per level
-  slow_max_level: { value: 4, min: 1, max: 10, step: 1 },        // Slow Start levels at most
+  slow_per_level: { value: 0.06, min: 0.01, max: 0.35, step: 0.01 }, // Steady Pace: speed gained per apple taken off per level
+  slow_max_level: { value: 4, min: 1, max: 10, step: 1 },        // Steady Pace levels at most
   life_max_level: { value: 2, min: 1, max: 5, step: 1 },         // Extra Life levels at most (lives per run)
   start_length: { value: 4, min: 2, max: 10, step: 1 },          // segments Sera starts with
   ready_time: { value: 0.8, min: 0, max: 3, step: 0.1 },         // seconds before Sera moves

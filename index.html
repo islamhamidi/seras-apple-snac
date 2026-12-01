@@ -19,7 +19,7 @@
 </head>
 <body>
 <canvas id="game"></canvas>
-<script src="config.js?v=2"></script>
+<script src="config.js?v=3"></script>
 <script src="assets/art.js"></script>
 <script>
 'use strict';
@@ -252,8 +252,8 @@ const UPGRADES = [
     effect: () => { const nx = milestoneAt(milestonesHit()); return S.up.bites + 1 === nx ? `Next level: taps x${tune.milestone_mult}!` : `+${fmt(tune.bites_per_level * Math.pow(tune.milestone_mult, milestonesHit()) * mult())} per tap (x${tune.milestone_mult} at ${nx})`; } },
   { id: 'juicy', name: 'Juicier Runs', icon: 'up-juicy', loop: 1, cost: () => tune.juicy_cost, growth: () => tune.juicy_growth, max: () => tune.juicy_max_level,
     effect: () => `Run harvest x${fmtX(runMult())} -> x${fmtX(runMult() + tune.juicy_per_level)}` },
-  { id: 'slow', name: 'Slow Start', icon: 'up-slow', loop: 2, cost: () => tune.slow_cost, growth: () => 2, max: () => tune.slow_max_level,
-    effect: () => `Runs start ${tune.slow_per_level} cells/s slower` },
+  { id: 'slow', name: 'Steady Pace', icon: 'up-slow', loop: 2, cost: () => tune.slow_cost, growth: () => 2, max: () => tune.slow_max_level,
+    effect: () => { const pc = lv => Math.round(100 * (1 - speedGain(lv) / tune.speed_per_apple)); return `Speed-up per apple -${pc(S.up.slow)}% -> -${pc(S.up.slow + 1)}%`; } },
   { id: 'life', name: 'Extra Life', icon: 'up-life', loop: 2, cost: () => tune.life_cost, growth: () => tune.life_growth, max: () => tune.life_max_level,
     effect: () => `+1 life in every run (${S.up.life} now)` },
   { id: 'help', name: 'Longer Help', icon: 'snacklet', loop: 3, cost: () => tune.help_cost, growth: () => 2.2, max: () => 5,
@@ -331,7 +331,9 @@ function startRun() {
   S.appetite = 0; S.firstRun = false; T.readyPinged = false; S.runs++;
   swipes.clear(); scene = 'run'; sfx.ready(); events.push({ type: 'run' });
 }
-const runSpeed = () => Math.min(tune.max_speed, Math.max(2, tune.start_speed - S.up.slow * tune.slow_per_level) + tune.speed_per_apple * R.apples);
+// Steady Pace lowers how much faster Sera gets per apple; the start speed never changes
+const speedGain = (lv = S.up.slow) => Math.max(0, tune.speed_per_apple - lv * tune.slow_per_level);
+const runSpeed = () => Math.min(tune.max_speed, tune.start_speed + speedGain() * R.apples);
 const rcx = c => R.bx + (c + 0.5) * CELL, rcy = r => R.by + (r + 0.5) * CELL;
 function queueTurn(d) {
   if (!R || R.dead) return;
@@ -1024,7 +1026,7 @@ const scenes = {
       BTN = []; clear('#f3e9d2');
       text('Figures', W / 2, 40, 34, C.ink);
       const items = [['tree', 'Tree'], ['tree-shake', 'Tree (tap)'], ['snacklet', 'Snacklet'], ['snacklet-spin', 'Snacklet (busy)'], ['carus-basket', 'Carus'], ['apple-cart', 'Apple Cart'],
-        ['golden-apple', 'Golden apple'], ['basket', 'Basket'], ['vitamin', 'Vitamin'], ['up-bites', 'Bigger Bites'], ['up-juicy', 'Juicier Runs'], ['up-slow', 'Slow Start'],
+        ['golden-apple', 'Golden apple'], ['basket', 'Basket'], ['vitamin', 'Vitamin'], ['up-bites', 'Bigger Bites'], ['up-juicy', 'Juicier Runs'], ['up-slow', 'Steady Pace'],
         ['up-life', 'Extra Life'], ['token-silver', 'Silver token'], ['token-gold', 'Gold token'], ['sera-face', 'Sera']];
       items.forEach(([k, name], i) => { const cx = 110 + (i % 4) * 167, cy = 150 + Math.floor(i / 4) * 200; picC(k, cx, cy, 140, 140); fitText(name, cx, cy + 88, 20, 160, C.ink); });
       const pts = []; for (let i = 0; i < 12; i++) { const t = i / 11; pts.push([600 - t * 480, 1000 + Math.sin(t * Math.PI * 2) * 50]); }
